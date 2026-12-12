@@ -1,9 +1,10 @@
 import pytest
 from langgraph.types import Command
 
-from src import config, nodes
+from src import config, nodes, tools
 from src.graph import build_graph, route_after_clarity, route_after_fetch
 from src.schemas import ClarityCheck, RefinedRequest
+from helpers import make_fake_search
 
 
 def fake_assess(request, questions, answers):
@@ -20,7 +21,7 @@ def fake_assess(request, questions, answers):
 
 
 @pytest.fixture(autouse=True)
-def no_real_llm(monkeypatch):
+def no_real_llm(monkeypatch, offline_fetch):
     monkeypatch.setattr(nodes, "assess_clarity", fake_assess)
 
 
@@ -47,7 +48,16 @@ def test_clear_request_runs_straight_through():
     cfg = {"configurable": {"thread_id": "t-clear"}}
     out = g.invoke(req("Data Analyst"), cfg)
     assert out["questions"] == [] and "brief" in out
-    assert out["retries"] == 2 and len(out["postings"]) == 36
+    # 12 < 30 -> broaden twice; broaden is still a stub, so repeats are skipped
+    assert out["retries"] == 2 and len(out["postings"]) == 12
+    assert any("Skipped repeat" in n for n in out["run_notes"])
+
+
+def test_enough_postings_skips_broaden(monkeypatch):
+    monkeypatch.setattr(tools, "search_jobs", make_fake_search(60))
+    g = build_graph()
+    out = g.invoke(req("Data Analyst"), {"configurable": {"thread_id": "t-enough"}})
+    assert out["retries"] == 0 and len(out["postings"]) == 60
 
 
 def test_vague_request_pauses_and_resumes_same_thread():

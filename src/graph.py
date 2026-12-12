@@ -3,7 +3,7 @@ so they are deterministic, unit-testable, and made by the graph, not the LLM."""
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from src import config, nodes
+from src import config, nodes, tools
 from src.state import AgentState
 
 MIN_POSTINGS = 30   # "enough" = the same bar as a High-confidence insight
@@ -20,7 +20,8 @@ def route_after_fetch(state) -> str:
     and never past the per-run API-call cap)."""
     enough = len(state.get("postings", [])) >= MIN_POSTINGS
     out_of_retries = state.get("retries", 0) >= MAX_RETRIES
-    out_of_budget = state.get("api_calls", 0) >= config.MAX_API_CALLS
+    # Same strict rule as fetch_postings: not even one more worst-case page fits.
+    out_of_budget = config.MAX_API_CALLS - state.get("api_calls", 0) < tools.MAX_ATTEMPTS
     return "analyse" if (enough or out_of_retries or out_of_budget) else "broaden"
 
 
@@ -67,7 +68,12 @@ if __name__ == "__main__":
             print(" -", q)
         result = graph.invoke(Command(resume=input("Your answer: ")), cfg)
     print("\nRefined request:", result["request"])
+    print("Plan:", result["plan"])
     print("Questions:", result["questions"])
     print("Answers:", result["answers"])
-    print("Run notes:", result["run_notes"])
+    print("Postings:", len(result["postings"]), "| API calls:", result["api_calls"],
+          "| Retries:", result["retries"])
+    print("Run notes:")
+    for n in result["run_notes"]:
+        print("  -", n)
     print("Brief:", result["brief"]["summary"])

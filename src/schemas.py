@@ -33,3 +33,10 @@ class ClarityCheck(BaseModel):
         if not self.is_clear and not self.questions:
             raise ValueError("questions must be non-empty when is_clear is false")
         return self
+
+
+class SearchPlan(BaseModel):
+    titles: list[str] = Field(description="1-4 title variants for the SAME job, exact role first")
+    location: str = Field(description="Short place name for Adzuna 'where', e.g. 'Bangalore'")
+    date_range: int = Field(30, description="Only postings from the last N days (7-60)")
+    rationale: str = Field(description="One sentence: why these titles")

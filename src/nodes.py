@@ -1,6 +1,7 @@
 """Graph nodes. Each takes the state and returns ONLY the keys it changes.
 Step 4: intake, check_clarity, clarify are real. Later nodes are still stubs."""
 import json
+import math
 import sys
 from functools import lru_cache
 
@@ -8,15 +9,36 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from langgraph.types import interrupt
 
-from src import config
-from src.schemas import ClarityCheck
-from src.tools import SUPPORTED_COUNTRIES
+from src import config, tools
+from src.schemas import ClarityCheck, SearchPlan
+from src.tools import SUPPORTED_COUNTRIES, adzuna_search
+from src.analysis import dedupe_postings
 
 MAX_CLARIFY_ROUNDS = 2
 FALLBACK_Q = "Could you restate the job role and the city/region and country to search?"
 COUNTRY_Q = ("Adzuna only covers these countries: "
              + ", ".join(sorted(c.upper() for c in SUPPORTED_COUNTRIES))
              + ". Which country (and city or region) should I search?")
+
+MAX_TITLES = 4
+DEFAULT_DAYS = 30
+TOOL_ARGS = ("what", "where", "country", "max_days_old", "pages")
+
+PLAN_SYSTEM = """You plan a job-postings search on the Adzuna API for a hiring request.
+- titles: 1-4 title variants a recruiter would treat as the SAME job: the exact role
+  first, then common synonyms or spellings. Do NOT add adjacent roles (e.g. no
+  "Data Scientist" for "Data Analyst"); broadening happens later only if needed.
+- If a seniority is given, include it in one title (e.g. "Senior Data Analyst").
+- location: the user's location as a short place name (e.g. "Bangalore", "Texas").
+  Do not widen it.
+- date_range: 30 unless the user asked otherwise (allowed 7-60).
+"""
+
+FETCH_SYSTEM = """You fetch job postings by calling the adzuna_search tool.
+Make one call per title variant in the plan, using the plan's location, country and
+date_range. Choose `pages` (1-5, 50 postings each) per call: give the first, most
+specific title the most pages, aiming for about {needed} pages in total and never
+more than {budget}. Respond only with tool calls."""
 
 CLARITY_SYSTEM = f"""You check whether a hiring request is specific enough to search a jobs API.
 Supported Adzuna country codes: {", ".join(sorted(SUPPORTED_COUNTRIES))}.
@@ -106,6 +128,7 @@ def intake(state):
     req = {"country": None, **state["request"]}
     return {"request": req, "retries": 0, "api_calls": 0, "clarify_rounds": 0,
             "questions": [], "answers": [], "pending_questions": [], "postings": [],
+            "search_log": [],
             "run_notes": [f"Request: {req['role']}, {req['location']}"]}
 
 
@@ -154,20 +177,126 @@ def clarify(state):
 
 # ---------- Stubs (replaced in later steps) ----------
 
+def propose_plan(request):
+    """One LLM call -> SearchPlan or None. Tests replace this function."""
+    return structured_call(SearchPlan, [SystemMessage(PLAN_SYSTEM),
+                                        HumanMessage(json.dumps(request, ensure_ascii=False))])
+
+
+def _clean_titles(primary, titles):
+    """Original role first, case-insensitive dedupe, at most MAX_TITLES."""
+    seen, out = set(), []
+    for t in [primary] + list(titles or []):
+        t = " ".join(str(t).split())
+        if t and t.casefold() not in seen:
+            seen.add(t.casefold())
+            out.append(t)
+    return out[:MAX_TITLES]
+
+
 def plan_search(state):
     req = state["request"]
-    return {"plan": {"titles": [req["role"]], "location": req["location"],
-                     "country": req.get("country") or "in", "date_range": 30,
-                     "target_count": 250}}
+    notes = []
+    proposal = propose_plan(req)
+    if proposal is None:
+        titles, location, days = [req["role"]], req["location"], DEFAULT_DAYS
+        notes.append("LLM plan failed; searching the requested role only.")
+    else:
+        titles = _clean_titles(req["role"], proposal.titles)
+        location = proposal.location.strip() or req["location"]
+        days = min(max(int(proposal.date_range), 7), 60)   # Python enforces the range
+        notes.append(f"Plan rationale: {proposal.rationale}")
+    country = req.get("country")
+    if country not in SUPPORTED_COUNTRIES:
+        country = "in"
+        notes.append("Assumption: country unknown; defaulted to 'in'.")
+    plan = {"titles": titles, "location": location, "country": country,
+            "date_range": days, "target_count": config.TARGET_POSTINGS}
+    notes.append(f"Plan: titles={titles}, location='{location}', country={country}, "
+                 f"last {days} days, target {plan['target_count']} postings.")
+    return {"plan": plan, "run_notes": notes}
+
+
+def choose_tool_calls(plan, needed, budget):
+    """The MODEL decides the queries and pages. Returns a list of tool-arg dicts,
+    or None if the model made no usable call (caller falls back)."""
+    msgs = [SystemMessage(FETCH_SYSTEM.format(needed=needed, budget=budget)),
+            HumanMessage(f"Search plan:\n{json.dumps(plan, ensure_ascii=False)}")]
+    try:
+        reply = get_llm().bind_tools([adzuna_search]).invoke(msgs)
+    except Exception as exc:
+        print(f"[choose_tool_calls] LLM error: {str(exc)[:200]}", file=sys.stderr)
+        return None
+    calls = [c["args"] for c in (reply.tool_calls or []) if c.get("name") == "adzuna_search"]
+    return calls or None
+
+
+def fallback_calls(plan, needed):
+    """Deterministic calls if the model made none: spread pages over the titles."""
+    per = min(tools.MAX_PAGES_PER_CALL, max(1, math.ceil(needed / len(plan["titles"]))))
+    return [{"what": t, "pages": per} for t in plan["titles"]]
+
+
+def _query_key(args):
+    return (str(args.get("what", "")).casefold(), str(args.get("where", "")).casefold(),
+            args.get("country"), args.get("max_days_old"))
 
 
 def fetch_postings(state):
-    # STUB: adds 12 fake postings per call so the broaden loop is exercised.
-    existing = state.get("postings", [])
-    start = len(existing)
-    new = [{"title": "Fake", "company": f"Co{i}", "location": "X"}
-           for i in range(start, start + 12)]
-    return {"postings": existing + new, "api_calls": state.get("api_calls", 0) + 1}
+    plan = state["plan"]
+    postings = list(state.get("postings", []))
+    log = list(state.get("search_log", []))
+    api_calls = state.get("api_calls", 0)
+    done = {_query_key(e) for e in log}
+
+    needed = max(1, math.ceil((plan["target_count"] - len(postings)) / tools.RESULTS_PER_PAGE))
+    budget = max(0, (config.MAX_API_CALLS - api_calls) // tools.MAX_ATTEMPTS)
+    calls, source = choose_tool_calls(plan, needed, budget), "model"
+    if not calls:
+        calls, source = fallback_calls(plan, needed), "fallback (model made no tool call)"
+    notes = [f"Fetch: {len(calls)} tool call(s) chosen by the {source}."]
+
+    for raw in calls:
+        if len(postings) >= plan["target_count"]:
+            notes.append("Target reached; skipped remaining tool calls.")
+            break
+        # Guards: keep only known args, and force the plan's place/country/dates.
+        args = {k: raw[k] for k in TOOL_ARGS if k in raw}
+        args.update(where=plan["location"], country=plan["country"],
+                    max_days_old=plan["date_range"])
+        key = _query_key(args)
+        if key in done:
+            notes.append(f"Skipped repeat query '{args.get('what')}'.")
+            continue
+        # Strict budget: worst case every page costs MAX_ATTEMPTS HTTP calls.
+        allowed = (config.MAX_API_CALLS - api_calls) // tools.MAX_ATTEMPTS
+        if allowed < 1:
+            notes.append(f"API-call budget ({config.MAX_API_CALLS}) reached; stopped fetching.")
+            break
+        try:
+            pages = int(args.get("pages", 1))
+        except (TypeError, ValueError):
+            pages = 1
+        args["pages"] = max(1, min(pages, allowed, tools.MAX_PAGES_PER_CALL))
+        try:
+            out = adzuna_search.invoke(args)
+        except Exception as exc:   # e.g. the model omitted 'what'
+            out = {"postings": [], "total_available": 0, "api_calls": 0,
+                   "errors": [f"invalid tool args: {str(exc)[:200]}"]}
+        postings, added = dedupe_postings(postings, out["postings"])
+        api_calls += out["api_calls"]
+        done.add(key)
+        log.append({**args, "fetched": len(out["postings"]), "new_unique": added,
+                    "total_available": out["total_available"],
+                    "api_calls": out["api_calls"], "errors": out["errors"]})
+        err = f" Errors: {out['errors']}" if out["errors"] else ""
+        notes.append(f"Searched '{args.get('what')}' in '{args['where']}' "
+                     f"({args['pages']} page(s)): {len(out['postings'])} fetched, "
+                     f"{added} new unique, {out['total_available']} available.{err}")
+
+    notes.append(f"Total unique postings: {len(postings)}; API calls used: {api_calls}.")
+    return {"postings": postings, "api_calls": api_calls, "search_log": log,
+            "run_notes": notes}
 
 
 def broaden(state):

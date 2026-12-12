@@ -63,7 +63,7 @@ def test_unsupported_country_forces_question(monkeypatch):
     assert "Adzuna" in snap.tasks[0].interrupts[0].value["questions"][0]
 
 
-def test_llm_failure_asks_generic_then_proceeds(monkeypatch):
+def test_llm_failure_asks_generic_then_proceeds(monkeypatch, offline_fetch):
     from langgraph.types import Command
     monkeypatch.setattr(nodes, "assess_clarity", lambda r, q, a: None)
     g = build_graph()

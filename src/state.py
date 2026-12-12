@@ -36,6 +36,7 @@ class AgentState(TypedDict, total=False):
     plan: Plan
     postings: list[dict]       # deduped, normalized postings
     api_calls: int             # Adzuna HTTP calls used this run (cap in config)
+    search_log: list[dict]     # one entry per executed tool call (query, pages, counts, errors)
     retries: int               # broaden attempts used; max 2 (decision 2)
     analysis: Analysis
     brief: dict
