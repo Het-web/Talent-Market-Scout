@@ -48,7 +48,8 @@ def test_retry2_when_already_whole_country(monkeypatch):
 
 
 def test_enough_counts_only_relevant_postings():
-    rel = [{"relevant": True}] * 20 + [{}] * 10 + [{"relevant": False}] * 50
+    rel = ([{"relevance": "exact"}] * 20 + [{"relevance": "adjacent"}] * 5 + [{}] * 5
+           + [{"relevance": "irrelevant"}] * 50)
     assert route_after_fetch({"postings": rel, "retries": 0, "api_calls": 0}) == "analyse"
-    few = rel[:29] + [{"relevant": False}] * 50
+    few = rel[:29] + [{"relevance": "unclassified"}] * 50
     assert route_after_fetch({"postings": few, "retries": 0, "api_calls": 0}) == "broaden"

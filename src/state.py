@@ -34,8 +34,10 @@ class AgentState(TypedDict, total=False):
     clarify_rounds: int        # how many times we paused; capped at 2
     pending_questions: list[str]  # questions check_clarity wants asked next
     plan: Plan
-    postings: list[dict]       # deduped, normalized postings
+    postings: list[dict]       # deduped, normalized; after extract_postings each also has
+                               # relevance, skills, pay_period, labelled_by ("llm"/"rule")
     api_calls: int             # Adzuna HTTP calls used this run (cap in config)
+    llm_batches: int           # extraction LLM batches used this run (cap: MAX_EXTRACT_BATCHES)
     search_log: list[dict]     # one entry per executed tool call (query, pages, counts, errors)
     retries: int               # broaden attempts used; max 2 (decision 2)
     analysis: Analysis

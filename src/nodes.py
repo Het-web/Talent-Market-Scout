@@ -4,16 +4,16 @@ import json
 import math
 import re
 import sys
-from functools import lru_cache
+from collections import Counter
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_groq import ChatGroq
 from langgraph.types import interrupt
 
 from src import config, tools
-from src.schemas import BroadenSuggestion, ClarityCheck, SearchPlan
+from src.llm import USAGE, structured_call, tool_call
+from src.schemas import BatchFacts, BroadenSuggestion, ClarityCheck, SearchPlan
 from src.tools import SUPPORTED_COUNTRIES, adzuna_search
-from src.analysis import dedupe_postings, relevant_count
+from src.analysis import canonical_skills, dedupe_postings, relevant_count
 
 MAX_CLARIFY_ROUNDS = 2
 FALLBACK_Q = "Could you restate the job role and the city/region and country to search?"
@@ -60,6 +60,20 @@ BROADEN_SYSTEM = """A job search returned too few postings. Suggest how to broad
 - rationale: one sentence.
 """
 
+EXTRACT_SYSTEM = """You label job postings for a market analysis of the role: {role}.
+For EACH numbered posting return exactly one item with the same ref.
+- relevance:
+  "exact" = the same job as the requested role (any seniority; synonyms count).
+  "adjacent" = a related role sharing most skills (e.g. "Environmental Scientist"
+  for "Marine Biologist").
+  "irrelevant" = a different job that only matched a keyword.
+- skills: up to 10 concrete skills, tools, languages or certifications that the
+  posting text EXPLICITLY mentions. Never add skills that are not in the text.
+  Use [] if none. Short names (e.g. "SQL", "Power BI").
+- pay_period: only if the text states it ("per hour", "per month", "LPA" = annual);
+  otherwise "unknown".
+"""
+
 CLARITY_SYSTEM = f"""You check whether a hiring request is specific enough to search a jobs API.
 Supported Adzuna country codes: {", ".join(sorted(SUPPORTED_COUNTRIES))}.
 
@@ -91,40 +105,6 @@ Rules:
 
 # ---------- LLM helpers ----------
 
-@lru_cache(maxsize=1)
-def get_llm():
-    """One shared client. temperature=0 keeps classification as repeatable as possible."""
-    return ChatGroq(model=config.LLM_MODEL, api_key=config.GROQ_API_KEY,
-                    temperature=0, timeout=60, max_retries=2)
-
-
-def structured_call(schema, messages):
-    """Ask the model for a Pydantic object. If it fails validation, errors, or
-    returns no structured output, retry ONCE with the error shown to the model.
-    Returns the object, or None if both attempts fail (callers must handle None)."""
-    runner = get_llm().with_structured_output(schema)
-
-    def _once(msgs):
-        out = runner.invoke(msgs)
-        if out is None:  # model replied without a tool call
-            raise ValueError("model returned no structured output")
-        return out
-
-    try:
-        return _once(messages)
-    except Exception as exc:
-        first_error = str(exc)[:500]
-    retry = messages + [HumanMessage(
-        f"Your previous answer was invalid: {first_error}\n"
-        "Reply again, following the schema exactly.")]
-    try:
-        return _once(retry)
-    except Exception as exc:
-        print(f"[structured_call] {schema.__name__} failed twice: {str(exc)[:200]}",
-              file=sys.stderr)
-        return None
-
-
 def assess_clarity(request, questions, answers):
     """One LLM call -> ClarityCheck or None. Tests replace this function."""
     human = (f"Hiring request:\n{json.dumps(request, ensure_ascii=False)}\n\n"
@@ -146,10 +126,9 @@ def merge_request(old, refined):
 
 def intake(state):
     req = {"country": None, **state["request"]}
-    return {"request": req, "retries": 0, "api_calls": 0, "clarify_rounds": 0,
-            "questions": [], "answers": [], "pending_questions": [], "postings": [],
-            "search_log": [],
-            "run_notes": [f"Request: {req['role']}, {req['location']}"]}
+    return {"request": req, "retries": 0, "api_calls": 0, "llm_batches": 0,
+            "clarify_rounds": 0, "questions": [], "answers": [], "pending_questions": [],
+            "postings": [], "search_log": [], "run_notes": [f"Request: {req['role']}, {req['location']}"]}
 
 
 def check_clarity(state):
@@ -242,10 +221,8 @@ def choose_tool_calls(plan, needed, budget):
     or None if the model made no usable call (caller falls back)."""
     msgs = [SystemMessage(FETCH_SYSTEM.format(needed=needed, budget=budget)),
             HumanMessage(f"Search plan:\n{json.dumps(plan, ensure_ascii=False)}")]
-    try:
-        reply = get_llm().bind_tools([adzuna_search]).invoke(msgs)
-    except Exception as exc:
-        print(f"[choose_tool_calls] LLM error: {str(exc)[:200]}", file=sys.stderr)
+    reply = tool_call([adzuna_search], msgs)
+    if reply is None:
         return None
     calls = [c["args"] for c in (reply.tool_calls or []) if c.get("name") == "adzuna_search"]
     return calls or None
@@ -399,6 +376,75 @@ def analyse(state):
 
 def write_brief(state):
     return {"brief": {"summary": f"STUB brief from {len(state['postings'])} postings."}}
+
+
+def extract_batch(role, batch):
+    """One LLM call for up to BATCH_SIZE postings -> {ref: PostingFacts} or None.
+    Tests replace this function."""
+    lines = [f"[{i}] {p.get('title', '')} | {p.get('company', '')} | "
+             f"{p.get('location', '')}\n{p.get('description', '')}"
+             for i, p in enumerate(batch)]
+    out = structured_call(BatchFacts, [SystemMessage(EXTRACT_SYSTEM.format(role=role)),
+                                       HumanMessage("\n\n".join(lines))])
+    if out is None:
+        return None
+    # Match by ref, not list order, so a skipped item can't shift every label.
+    return {it.ref: it for it in out.items if 0 <= it.ref < len(batch)}
+
+
+def title_relevance(title, plan_titles, role):
+    """Rule fallback when the LLM gives no label: crude but never invents."""
+    t = str(title or "").casefold()
+    if role.casefold() in t:
+        return "exact"
+    if any(x.casefold() in t for x in plan_titles):
+        return "adjacent"
+    return "unclassified"
+
+
+def extract_postings(state):
+    """Label NEW postings only (relevance, skills, pay period) in batches. Runs before
+    the 'enough?' decision so routing counts RELEVANT postings, as the PDF asks."""
+    postings = [dict(p) for p in state.get("postings", [])]
+    role, titles = state["request"]["role"], state["plan"]["titles"]
+    todo = [i for i, p in enumerate(postings) if "relevance" not in p]
+    size = max(1, config.BATCH_SIZE)
+    cap, used = config.MAX_EXTRACT_BATCHES, state.get("llm_batches", 0)
+    batches = by_rule = capped = 0
+    for start in range(0, len(todo), size):
+        idx = todo[start:start + size]
+        # Per-run budget: once the cap is used, label by title rule (free, no LLM).
+        skip = bool(cap) and used >= cap
+        facts = {} if skip else (extract_batch(role, [postings[i] for i in idx]) or {})
+        if skip:
+            capped += len(idx)
+        else:
+            used += 1
+            batches += 1
+        for ref, i in enumerate(idx):
+            f = facts.get(ref)
+            if f:
+                postings[i].update(relevance=f.relevance, skills=canonical_skills(f.skills),
+                                   pay_period=f.pay_period, labelled_by="llm")
+            else:
+                if not skip:
+                    by_rule += 1
+                postings[i].update(relevance=title_relevance(postings[i].get("title"),
+                                                             titles, role),
+                                   skills=[], pay_period="unknown", labelled_by="rule")
+    c = Counter(p.get("relevance") for p in postings)
+    notes = [f"Extract: {len(todo)} new posting(s); {batches} LLM batch(es) of up to "
+             f"{size} this step, {used} used this run."]
+    if capped:
+        notes.append(f"Batch cap ({cap}) reached: {capped} posting(s) labelled by title "
+                     "rule only; no skills or pay period extracted for those.")
+    if by_rule:
+        notes.append(f"{by_rule} posting(s) labelled by title rule (LLM failed or skipped "
+                     "them); no skills extracted for those.")
+    notes.append(f"Relevance so far: exact {c['exact']}, adjacent {c['adjacent']}, "
+                 f"irrelevant {c['irrelevant']}, unclassified {c['unclassified']}.")
+    notes.append(f"LLM calls by model so far: {dict(USAGE)}")
+    return {"postings": postings, "llm_batches": used, "run_notes": notes}
 
 
 if __name__ == "__main__":

@@ -15,17 +15,6 @@ def state(**over):
     return s
 
 
-class FakeToolLLM:
-    def __init__(self, msg):
-        self.msg = msg
-
-    def bind_tools(self, tool_list):
-        return self
-
-    def invoke(self, msgs):
-        return self.msg
-
-
 def test_plan_guards(monkeypatch):
     monkeypatch.setattr(nodes, "propose_plan", lambda r: SearchPlan(
         titles=["Sr DA", "data analyst", "A", "B", "C"], location="",
@@ -39,7 +28,7 @@ def test_plan_guards(monkeypatch):
 def test_model_tool_calls_are_used_but_guarded(monkeypatch):
     msg = AIMessage(content="", tool_calls=[{"name": "adzuna_search", "id": "c1",
         "args": {"what": "Data Analyst", "where": "Mumbai", "country": "gb", "pages": 2}}])
-    monkeypatch.setattr(nodes, "get_llm", lambda: FakeToolLLM(msg))
+    monkeypatch.setattr(nodes, "tool_call", lambda tool_list, msgs: msg)
     calls = []
     monkeypatch.setattr(tools, "search_jobs", make_fake_search(5, calls))
     out = nodes.fetch_postings(state())

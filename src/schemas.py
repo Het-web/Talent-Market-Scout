@@ -1,5 +1,5 @@
 """Pydantic models the LLM must fill (structured output, never parsed free text)."""
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -49,3 +49,17 @@ class BroadenSuggestion(BaseModel):
         "A larger region in the SAME country containing the current location; "
         "'' if already a state/region or whole country"))
     rationale: str = Field("", description="One sentence")
+
+
+class PostingFacts(BaseModel):
+    ref: int = Field(description="The posting's number exactly as given in the input")
+    relevance: Literal["exact", "adjacent", "irrelevant"] = Field(description=(
+        "exact = same job as the requested role; adjacent = related role sharing most "
+        "skills; irrelevant = different job that only matched a keyword"))
+    skills: list[str] = Field(default_factory=list, description=(
+        "Up to 10 concrete skills, tools, languages or certifications EXPLICITLY in the text"))
+    pay_period: Literal["annual", "monthly", "daily", "hourly", "unknown"] = Field(
+        "unknown", description="Salary period only if the text states it; else unknown")
+
+class BatchFacts(BaseModel):
+    items: list[PostingFacts]

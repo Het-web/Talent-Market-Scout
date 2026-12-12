@@ -23,7 +23,7 @@ SUPPORTED_COUNTRIES = {
 RESULTS_PER_PAGE = 50     # Adzuna's maximum page size
 MAX_PAGES_PER_CALL = 5    # hard ceiling per tool call, whatever the model asks
 MAX_ATTEMPTS = 3          # per page: 1 try + 2 retries
-SNIPPET_CHARS = 300
+SNIPPET_CHARS = 500
 
 _TAG_RE = re.compile(r"<[^>]+>")
 

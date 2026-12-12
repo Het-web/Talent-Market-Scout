@@ -18,7 +18,7 @@ def route_after_clarity(state) -> str:
 
 def route_after_fetch(state) -> str:
     """Decision 2: enough postings, or broaden and refetch (max 2 retries,
-    and never past the per-run API-call cap)."""
+    and never past the per-run API-call cap). Runs after extract_postings."""
     # PDF: broaden when too few RELEVANT postings (relevance flag added in Step 7).
     enough = relevant_count(state.get("postings", [])) >= MIN_POSTINGS
     out_of_retries = state.get("retries", 0) >= MAX_RETRIES
@@ -30,7 +30,7 @@ def route_after_fetch(state) -> str:
 def build_graph(checkpointer=None):
     g = StateGraph(AgentState)
     for name in ["intake", "check_clarity", "clarify", "plan_search",
-                 "fetch_postings", "broaden", "analyse", "write_brief"]:
+                 "fetch_postings", "extract_postings", "broaden", "analyse", "write_brief"]:
         g.add_node(name, getattr(nodes, name))
 
     g.add_edge(START, "intake")
@@ -39,7 +39,9 @@ def build_graph(checkpointer=None):
                             {"clarify": "clarify", "plan_search": "plan_search"})
     g.add_edge("clarify", "check_clarity")  # re-check: allows asking once more
     g.add_edge("plan_search", "fetch_postings")
-    g.add_conditional_edges("fetch_postings", route_after_fetch,
+    g.add_edge("fetch_postings", "extract_postings")
+    # Decision 2 runs AFTER labelling, so it counts relevant postings only.
+    g.add_conditional_edges("extract_postings", route_after_fetch,
                             {"broaden": "broaden", "analyse": "analyse"})
     g.add_edge("broaden", "fetch_postings")
     g.add_edge("analyse", "write_brief")
