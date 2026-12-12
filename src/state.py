@@ -21,6 +21,8 @@ class Plan(TypedDict):
 
 
 class Analysis(TypedDict):
+    basis: str                 # "exact" or "exact+adjacent": which postings were analysed
+    coverage: dict             # how postings were labelled (LLM vs rule) + top unclassified titles
     demand: dict
     pay: dict
     skills: dict

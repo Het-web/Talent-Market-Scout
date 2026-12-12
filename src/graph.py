@@ -77,6 +77,14 @@ if __name__ == "__main__":
     print("Answers:", result["answers"])
     print("Postings:", len(result["postings"]), "| API calls:", result["api_calls"],
           "| Retries:", result["retries"])
+    a = result["analysis"]
+    print("Basis:", a["basis"], "| Coverage:", a["coverage"])
+    print("Pay:", {k: a["pay"][k] for k in ("currency", "disclosed", "predicted", "none",
+                                            "disclosed_share", "periods", "annual")})
+    print("Top skills:", a["skills"]["top"][:8])
+    print("Demand:", {k: a["demand"][k] for k in ("analysed", "distinct_employers",
+                                                  "top5_share", "recency", "market_volume")})
+    print("Top employers:", a["demand"]["top_employers"][:5])
     print("Run notes:")
     for n in result["run_notes"]:
         print("  -", n)

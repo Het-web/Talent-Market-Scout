@@ -65,8 +65,7 @@ def missing_keys() -> list[str]:
 if __name__ == "__main__":
     # Sanity check. Prints whether keys are set, never their values.
     print(f"APP_ENV={APP_ENV}  MAX_API_CALLS={MAX_API_CALLS}  "
-          f"TARGET_POSTINGS={TARGET_POSTINGS}  TIMEOUT={REQUEST_TIMEOUT_S}s  "
-          f"MODEL={LLM_MODEL}")
+          f"TARGET_POSTINGS={TARGET_POSTINGS}  TIMEOUT={REQUEST_TIMEOUT_S}s")
     print("LLM_CHAIN:", LLM_CHAIN)
     missing = missing_keys()
     print("Missing keys:", missing if missing else "none")

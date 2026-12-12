@@ -13,7 +13,7 @@ from src import config, tools
 from src.llm import USAGE, structured_call, tool_call
 from src.schemas import BatchFacts, BroadenSuggestion, ClarityCheck, SearchPlan
 from src.tools import SUPPORTED_COUNTRIES, adzuna_search
-from src.analysis import canonical_skills, dedupe_postings, relevant_count
+from src.analysis import analyse_postings, canonical_skills, dedupe_postings, relevant_count
 
 MAX_CLARIFY_ROUNDS = 2
 FALLBACK_Q = "Could you restate the job role and the city/region and country to search?"
@@ -370,8 +370,17 @@ def broaden(state):
 
 
 def analyse(state):
-    return {"analysis": {"demand": {"count": len(state["postings"])},
-                         "pay": {}, "skills": {}}}
+    """Pure Python: every number in the brief is computed here, none by the LLM."""
+    a = analyse_postings(state.get("postings", []), state["plan"],
+                         state.get("search_log", []), state["request"])
+    pay, d, cov = a["pay"], a["demand"], a["coverage"]
+    notes = [f"Analyse: basis={a['basis']} ({d['analysed']} postings); pay disclosed "
+             f"{pay['disclosed']}, predicted {pay['predicted']}, none {pay['none']}; "
+             f"skills from {a['skills']['basis_postings']} LLM-labelled postings."]
+    notes += pay["notes"]
+    if cov["top_unclassified_titles"]:
+        notes.append(f"Top unclassified titles: {cov['top_unclassified_titles']}")
+    return {"analysis": a, "run_notes": notes}
 
 
 def write_brief(state):
