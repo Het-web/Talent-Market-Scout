@@ -1,0 +1,42 @@
+"""Typed graph state. Every node reads this and returns a partial update."""
+import operator
+from typing import Annotated, Optional, TypedDict
+
+
+class Request(TypedDict):
+    role: str
+    location: str
+    seniority: Optional[str]   # e.g. "senior"; None = not specified
+    remote: Optional[str]      # "remote" / "onsite" / "hybrid"; None = any
+    currency: Optional[str]    # e.g. "INR"; None = use the country's default
+
+
+class Plan(TypedDict):
+    titles: list[str]          # title variants to search
+    location: str              # Adzuna "where"; "" = whole country
+    country: str               # Adzuna country code, e.g. "in"
+    date_range: int            # max_days_old
+    target_count: int          # postings we aim for
+
+
+class Analysis(TypedDict):
+    demand: dict
+    pay: dict
+    skills: dict
+
+
+class AgentState(TypedDict, total=False):
+    request: Request
+    is_clear: bool             # set by check_clarity; drives routing decision 1
+    questions: list[str]       # all clarifying questions asked (for run notes)
+    answers: list[str]         # all answers given, same order
+    clarify_rounds: int        # how many times we paused; capped at 2
+    plan: Plan
+    postings: list[dict]       # deduped, normalized postings
+    api_calls: int             # Adzuna HTTP calls used this run (cap in config)
+    retries: int               # broaden attempts used; max 2 (decision 2)
+    analysis: Analysis
+    brief: dict
+    # Reducer: nodes return {"run_notes": ["..."]} and LangGraph APPENDS,
+    # so no node can accidentally erase another node's notes.
+    run_notes: Annotated[list[str], operator.add]

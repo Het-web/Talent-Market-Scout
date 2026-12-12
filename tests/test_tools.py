@@ -92,3 +92,20 @@ def test_pages_clamped_and_stops_on_short_page(monkeypatch):
 def test_tool_is_bindable():
     assert tools.adzuna_search.name == "adzuna_search"
     assert "country" in tools.adzuna_search.args
+
+
+def test_pay_status_three_states():
+    assert tools.pay_status({"salary_min": None, "salary_max": None,
+                             "salary_is_predicted": False}) == "none"
+    assert tools.pay_status({"salary_min": 1.0, "salary_max": None,
+                             "salary_is_predicted": True}) == "predicted"
+    assert tools.pay_status({"salary_min": 1.0, "salary_max": 2.0,
+                             "salary_is_predicted": False}) == "disclosed"
+
+
+def test_placeholder_keys_make_no_call(monkeypatch):
+    monkeypatch.setattr(config, "ADZUNA_APP_ID", "your_app_id")
+    monkeypatch.setattr(config, "ADZUNA_APP_KEY", "your_app_key")
+    calls = fake_get(monkeypatch, [])
+    out = tools.search_jobs("x", "", "in")
+    assert calls == [] and out["api_calls"] == 0 and "missing" in out["errors"][0]

@@ -67,6 +67,14 @@ def normalize_posting(raw: dict) -> dict:
     }
 
 
+def pay_status(p: dict) -> str:
+    """'disclosed' = employer gave a number; 'predicted' = Adzuna estimate;
+    'none' = no salary. Only 'disclosed' counts toward pay stats."""
+    if p.get("salary_min") is None and p.get("salary_max") is None:
+        return "none"
+    return "predicted" if p.get("salary_is_predicted") else "disclosed"
+
+
 def _get_with_retry(url: str, params: dict, sleep=time.sleep) -> tuple[dict, int]:
     """GET with timeout. Retries 429/5xx/network errors with backoff (1s, 2s).
     Other 4xx fail immediately (retrying a bad key won't help).
@@ -109,7 +117,7 @@ def search_jobs(what: str, where: str, country: str, max_days_old: int = 30,
         result["errors"].append(
             f"country '{country}' not supported by Adzuna; use one of {sorted(SUPPORTED_COUNTRIES)}")
         return result
-    if not config.ADZUNA_APP_ID or not config.ADZUNA_APP_KEY:
+    if any(k.startswith("ADZUNA") for k in config.missing_keys()):
         result["errors"].append("ADZUNA_APP_ID / ADZUNA_APP_KEY missing in .env")
         return result
 
@@ -164,6 +172,6 @@ if __name__ == "__main__":
     print(f"api_calls={out['api_calls']} total_available={out['total_available']} "
           f"fetched={len(out['postings'])} errors={out['errors']}")
     for p in out["postings"][:3]:
-        tag = "predicted" if p["salary_is_predicted"] else "disclosed"
+        tag = pay_status(p)
         print(f"- {p['title']} | {p['company']} | {p['location']} | "
               f"{p['salary_min']}-{p['salary_max']} ({tag})")
