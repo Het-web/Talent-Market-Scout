@@ -4,6 +4,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from src import config, nodes, tools
+from src.analysis import relevant_count
 from src.state import AgentState
 
 MIN_POSTINGS = 30   # "enough" = the same bar as a High-confidence insight
@@ -18,7 +19,8 @@ def route_after_clarity(state) -> str:
 def route_after_fetch(state) -> str:
     """Decision 2: enough postings, or broaden and refetch (max 2 retries,
     and never past the per-run API-call cap)."""
-    enough = len(state.get("postings", [])) >= MIN_POSTINGS
+    # PDF: broaden when too few RELEVANT postings (relevance flag added in Step 7).
+    enough = relevant_count(state.get("postings", [])) >= MIN_POSTINGS
     out_of_retries = state.get("retries", 0) >= MAX_RETRIES
     # Same strict rule as fetch_postings: not even one more worst-case page fits.
     out_of_budget = config.MAX_API_CALLS - state.get("api_calls", 0) < tools.MAX_ATTEMPTS

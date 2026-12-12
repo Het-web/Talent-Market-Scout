@@ -48,9 +48,9 @@ def test_clear_request_runs_straight_through():
     cfg = {"configurable": {"thread_id": "t-clear"}}
     out = g.invoke(req("Data Analyst"), cfg)
     assert out["questions"] == [] and "brief" in out
-    # 12 < 30 -> broaden twice; broaden is still a stub, so repeats are skipped
-    assert out["retries"] == 2 and len(out["postings"]) == 12
-    assert any("Skipped repeat" in n for n in out["run_notes"])
+    # 12 -> retry 1 adds 'Analyst' (+12) -> retry 2 whole country (+24) = 48
+    assert out["retries"] == 2 and len(out["postings"]) == 48
+    assert any("retry 2/2" in n for n in out["run_notes"])
 
 
 def test_enough_postings_skips_broaden(monkeypatch):

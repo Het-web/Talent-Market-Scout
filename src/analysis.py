@@ -23,3 +23,9 @@ def dedupe_postings(existing: list[dict], new: list[dict]) -> tuple[list[dict], 
             merged.append(p)
             added += 1
     return merged, added
+
+
+def relevant_count(postings: list[dict]) -> int:
+    """Postings not marked irrelevant. Until the relevance filter runs (Step 7),
+    a posting has no 'relevant' key and counts as relevant."""
+    return sum(1 for p in postings if p.get("relevant", True))

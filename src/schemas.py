@@ -40,3 +40,12 @@ class SearchPlan(BaseModel):
     location: str = Field(description="Short place name for Adzuna 'where', e.g. 'Bangalore'")
     date_range: int = Field(30, description="Only postings from the last N days (7-60)")
     rationale: str = Field(description="One sentence: why these titles")
+
+
+class BroadenSuggestion(BaseModel):
+    titles: list[str] = Field(default_factory=list, description=(
+        "1-3 broader or adjacent titles sharing most skills and pay, most similar first"))
+    wider_location: str = Field("", description=(
+        "A larger region in the SAME country containing the current location; "
+        "'' if already a state/region or whole country"))
+    rationale: str = Field("", description="One sentence")

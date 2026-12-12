@@ -2,6 +2,7 @@
 Step 4: intake, check_clarity, clarify are real. Later nodes are still stubs."""
 import json
 import math
+import re
 import sys
 from functools import lru_cache
 
@@ -10,9 +11,9 @@ from langchain_groq import ChatGroq
 from langgraph.types import interrupt
 
 from src import config, tools
-from src.schemas import ClarityCheck, SearchPlan
+from src.schemas import BroadenSuggestion, ClarityCheck, SearchPlan
 from src.tools import SUPPORTED_COUNTRIES, adzuna_search
-from src.analysis import dedupe_postings
+from src.analysis import dedupe_postings, relevant_count
 
 MAX_CLARIFY_ROUNDS = 2
 FALLBACK_Q = "Could you restate the job role and the city/region and country to search?"
@@ -29,6 +30,8 @@ PLAN_SYSTEM = """You plan a job-postings search on the Adzuna API for a hiring r
   first, then common synonyms or spellings. Do NOT add adjacent roles (e.g. no
   "Data Scientist" for "Data Analyst"); broadening happens later only if needed.
 - If a seniority is given, include it in one title (e.g. "Senior Data Analyst").
+- Do NOT add seniority-level variants (e.g. "I", "II", "Entry Level", "Senior")
+  unless a seniority was given.
 - location: the user's location as a short place name (e.g. "Bangalore", "Texas").
   Do not widen it.
 - date_range: 30 unless the user asked otherwise (allowed 7-60).
@@ -40,6 +43,22 @@ date_range. Choose `pages` (1-5, 50 postings each) per call: give the first, mos
 specific title the most pages, aiming for about {needed} pages in total and never
 more than {budget}. Respond only with tool calls.
 You may return several tool calls in one reply; include the exact role first."""
+
+MAX_EXTRA_TITLES = 3
+BROADENED_DAYS = 60
+SENIORITY_WORDS = {"senior", "sr", "sr.", "junior", "jr", "jr.", "lead", "principal",
+                   "staff", "entry", "level", "entry-level", "intern", "i", "ii", "iii"}
+
+BROADEN_SYSTEM = """A job search returned too few postings. Suggest how to broaden it.
+- titles: 1-3 broader or adjacent job titles that share most skills and pay with the
+  requested role, most similar first (e.g. for "Marine Biologist": "Biologist",
+  "Environmental Scientist"). Do not repeat titles already in the plan. Stay in the
+  same job family.
+- wider_location: a larger region in the SAME country that contains the current
+  location (e.g. "Karnataka" for "Mysore", "Texas" for "Austin"). Use "" if the
+  current location is already a state/region or the whole country.
+- rationale: one sentence.
+"""
 
 CLARITY_SYSTEM = f"""You check whether a hiring request is specific enough to search a jobs API.
 Supported Adzuna country codes: {", ".join(sorted(SUPPORTED_COUNTRIES))}.
@@ -184,15 +203,15 @@ def propose_plan(request):
                                         HumanMessage(json.dumps(request, ensure_ascii=False))])
 
 
-def _clean_titles(primary, titles):
-    """Original role first, case-insensitive dedupe, at most MAX_TITLES."""
+def _clean_titles(primary, titles, limit=MAX_TITLES):
+    """Original role first, case-insensitive dedupe, at most `limit`."""
     seen, out = set(), []
     for t in [primary] + list(titles or []):
         t = " ".join(str(t).split())
         if t and t.casefold() not in seen:
             seen.add(t.casefold())
             out.append(t)
-    return out[:MAX_TITLES]
+    return out[:limit]
 
 
 def plan_search(state):
@@ -313,9 +332,64 @@ def fetch_postings(state):
             "run_notes": notes}
 
 
+def propose_broader(request, plan, have):
+    """One LLM call -> BroadenSuggestion or None. Tests replace this function."""
+    human = (f"Request: {json.dumps(request, ensure_ascii=False)}\n"
+             f"Current plan: {json.dumps(plan, ensure_ascii=False)}\n"
+             f"Postings found so far: {have}")
+    return structured_call(BroadenSuggestion,
+                           [SystemMessage(BROADEN_SYSTEM), HumanMessage(human)])
+
+
+def _simpler_title(role):
+    """Rule-based fallback: drop seniority words/brackets; else keep the last word.
+    'Senior Underwater Welder' -> 'Underwater Welder'; 'Data Analyst' -> 'Analyst'."""
+    words = [w for w in re.sub(r"\(.*?\)", " ", role).split()
+             if w.casefold() not in SENIORITY_WORDS]
+    core = " ".join(words)
+    if core and core.casefold() != role.casefold():
+        return core
+    return words[-1] if len(words) > 1 else None
+
+
 def broaden(state):
+    """Fixed ladder: retry 1 widens titles (+dates), retry 2 widens the place.
+    The LLM proposes the content; Python decides the order and the fallbacks."""
     n = state.get("retries", 0) + 1
-    return {"retries": n, "run_notes": [f"Broadened search (retry {n}/2)."]}
+    plan = {**state["plan"], "titles": list(state["plan"]["titles"])}
+    have = relevant_count(state.get("postings", []))
+    sugg = propose_broader(state["request"], plan, have)
+    why = f" Reason: {sugg.rationale}" if sugg and sugg.rationale else ""
+    notes = []
+
+    if n == 1:
+        extra = list(sugg.titles) if sugg else []
+        if not extra:
+            simpler = _simpler_title(state["request"]["role"])
+            extra = [simpler] if simpler else []
+        before = len(plan["titles"])
+        plan["titles"] = _clean_titles(plan["titles"][0], plan["titles"][1:] + extra,
+                                       limit=MAX_TITLES + MAX_EXTRA_TITLES)
+        plan["date_range"] = max(plan["date_range"], BROADENED_DAYS)
+        notes.append(f"Broadened search (retry 1/2): only {have} postings; added titles "
+                     f"{plan['titles'][before:]}, date range to last {plan['date_range']} days.{why}")
+        notes.append("Assumption: adjacent titles may not match the exact role; "
+                     "the relevance filter decides what is analysed.")
+    else:
+        current = plan["location"]
+        wider = sugg.wider_location.strip() if sugg else ""
+        if wider.casefold() == current.casefold():
+            wider = ""
+        if not current:
+            notes.append(f"Broadened search (retry {n}/2): location is already the whole "
+                         "country; nothing further to widen.")
+        else:
+            plan["location"] = wider
+            label = wider or f"whole country ({plan['country'].upper()})"
+            notes.append(f"Broadened search (retry {n}/2): only {have} postings; location "
+                         f"widened from '{current}' to '{label}'.{why}")
+            notes.append(f"Assumption: postings outside '{current}' are included.")
+    return {"plan": plan, "retries": n, "run_notes": notes}
 
 
 def analyse(state):
