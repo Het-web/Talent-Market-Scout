@@ -8,9 +8,11 @@
 Client-side retries are off (max_retries=0): waiting on a rate-limited model is what
 made runs look stuck. Returns None only if every model fails; callers handle None.
 """
+import os
 import sys
 import time
 from collections import Counter
+from datetime import datetime
 from functools import lru_cache
 
 from langchain_core.messages import HumanMessage
@@ -23,6 +25,18 @@ COOLDOWN_S = 60
 BROKEN_S = 3600
 _cooldown_until: dict[str, float] = {}   # model label -> monotonic time usable again
 USAGE: Counter = Counter()               # successful calls per model (for run notes)
+ERROR_LOG = "tmp/llm_errors.log"         # full text of every failed attempt; None disables
+
+
+def _log_error(what, label, attempt, kind, exc):
+    """Append the FULL error (stderr summaries are truncated) for diagnosis."""
+    if not ERROR_LOG:
+        return
+    os.makedirs(os.path.dirname(ERROR_LOG), exist_ok=True)
+    with open(ERROR_LOG, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now().isoformat(timespec='seconds')} | {what} | {label} | "
+                f"attempt {attempt} | {kind} | {type(exc).__name__} | "
+                f"status={_status(exc)}\n{str(exc)[:3000]}\n---\n")
 
 
 @lru_cache(maxsize=1)
@@ -70,6 +84,9 @@ def run_with_fallback(make_runner, messages, what):
     chain = get_chain()
     now = time.monotonic()
     candidates = [c for c in chain if _cooldown_until.get(c[0], 0) <= now] or chain
+    skipped = [c[0] for c in chain if c not in candidates]
+    if skipped:
+        print(f"[llm] {what}: skipping cooled-down model(s) {skipped}", file=sys.stderr)
     problems = []
     for label, llm in candidates:
         msgs = list(messages)
@@ -82,6 +99,7 @@ def run_with_fallback(make_runner, messages, what):
                 return out, label
             except Exception as exc:
                 kind = _kind(exc)
+                _log_error(what, label, attempt, kind, exc)
                 problems.append(f"{label}: {kind} ({str(exc)[:120]})")
                 if kind == "busy":
                     _cooldown_until[label] = time.monotonic() + COOLDOWN_S
