@@ -38,7 +38,8 @@ FETCH_SYSTEM = """You fetch job postings by calling the adzuna_search tool.
 Make one call per title variant in the plan, using the plan's location, country and
 date_range. Choose `pages` (1-5, 50 postings each) per call: give the first, most
 specific title the most pages, aiming for about {needed} pages in total and never
-more than {budget}. Respond only with tool calls."""
+more than {budget}. Respond only with tool calls.
+You may return several tool calls in one reply; include the exact role first."""
 
 CLARITY_SYSTEM = f"""You check whether a hiring request is specific enough to search a jobs API.
 Supported Adzuna country codes: {", ".join(sorted(SUPPORTED_COUNTRIES))}.
@@ -231,15 +232,23 @@ def choose_tool_calls(plan, needed, budget):
     return calls or None
 
 
-def fallback_calls(plan, needed):
-    """Deterministic calls if the model made none: spread pages over the titles."""
-    per = min(tools.MAX_PAGES_PER_CALL, max(1, math.ceil(needed / len(plan["titles"]))))
-    return [{"what": t, "pages": per} for t in plan["titles"]]
-
-
 def _query_key(args):
     return (str(args.get("what", "")).casefold(), str(args.get("where", "")).casefold(),
             args.get("country"), args.get("max_days_old"))
+
+
+def ensure_coverage(plan, calls):
+    """The model proposes calls; Python guarantees coverage. The exact role goes first
+    (added if the model skipped it), then the model's calls, then any plan titles the
+    model left out. Later calls only run while the target is unmet.
+    Returns (calls, number_added_by_python)."""
+    primary = plan["titles"][0].casefold()
+    chosen = {str(c.get("what", "")).casefold() for c in calls}
+    missing = [{"what": t} for t in plan["titles"] if t.casefold() not in chosen]
+    ordered = missing[:1] if primary not in chosen else []      # primary, if skipped
+    ordered += sorted(calls, key=lambda c: str(c.get("what", "")).casefold() != primary)
+    ordered += [m for m in missing if m["what"].casefold() != primary]
+    return ordered, len(missing)
 
 
 def fetch_postings(state):
@@ -251,10 +260,11 @@ def fetch_postings(state):
 
     needed = max(1, math.ceil((plan["target_count"] - len(postings)) / tools.RESULTS_PER_PAGE))
     budget = max(0, (config.MAX_API_CALLS - api_calls) // tools.MAX_ATTEMPTS)
-    calls, source = choose_tool_calls(plan, needed, budget), "model"
-    if not calls:
-        calls, source = fallback_calls(plan, needed), "fallback (model made no tool call)"
-    notes = [f"Fetch: {len(calls)} tool call(s) chosen by the {source}."]
+    model_calls = choose_tool_calls(plan, needed, budget) or []
+    calls, added_by_python = ensure_coverage(plan, model_calls)
+    source = (f"model chose {len(model_calls)} call(s)" if model_calls
+              else "fallback: model made no tool call")
+    notes = [f"Fetch: {source}; Python added {added_by_python} to cover the plan."]
 
     for raw in calls:
         if len(postings) >= plan["target_count"]:
@@ -277,6 +287,10 @@ def fetch_postings(state):
             pages = int(args.get("pages", 1))
         except (TypeError, ValueError):
             pages = 1
+        # The model cannot know how many results exist, so Python raises pages to cover
+        # what is still needed. Cheap: the tool stops early on a short last page.
+        still_needed = math.ceil((plan["target_count"] - len(postings)) / tools.RESULTS_PER_PAGE)
+        pages = max(pages, still_needed)
         args["pages"] = max(1, min(pages, allowed, tools.MAX_PAGES_PER_CALL))
         try:
             out = adzuna_search.invoke(args)

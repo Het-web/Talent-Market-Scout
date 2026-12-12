@@ -43,9 +43,10 @@ def test_model_tool_calls_are_used_but_guarded(monkeypatch):
     calls = []
     monkeypatch.setattr(tools, "search_jobs", make_fake_search(5, calls))
     out = nodes.fetch_postings(state())
+    # model asked for 2 pages; Python raised it to cover the 250 target (capped at 5)
     assert calls == [{"what": "Data Analyst", "where": "Bangalore", "country": "in",
-                      "max_days_old": 30, "pages": 2}]
-    assert len(out["postings"]) == 5 and "model" in out["run_notes"][0]
+                      "max_days_old": 30, "pages": 5}]
+    assert len(out["postings"]) == 5 and "model chose 1" in out["run_notes"][0]
 
 
 def test_budget_is_never_exceeded(monkeypatch):
@@ -74,5 +75,30 @@ def test_bad_tool_args_do_not_crash(monkeypatch):
     monkeypatch.setattr(nodes, "choose_tool_calls", lambda *a: [{"pages": 2}])  # no 'what'
     monkeypatch.setattr(tools, "search_jobs", make_fake_search(3))
     out = nodes.fetch_postings(state())
-    assert out["postings"] == []
-    assert "invalid tool args" in out["search_log"][0]["errors"][0]
+    # Python still searched the exact role first; the bad call was logged, not raised.
+    assert len(out["postings"]) == 3
+    assert "invalid tool args" in out["search_log"][-1]["errors"][0]
+
+
+def test_primary_title_added_and_first_when_model_skips_it(monkeypatch):
+    monkeypatch.setattr(nodes, "choose_tool_calls",
+                        lambda *a: [{"what": "Software Engineer I", "pages": 1}])
+    calls = []
+    monkeypatch.setattr(tools, "search_jobs", make_fake_search(10, calls))
+    s = state(plan={"titles": ["Software Engineer", "Software Engineer I"],
+                    "location": "Texas", "country": "us", "date_range": 30,
+                    "target_count": 250})
+    out = nodes.fetch_postings(s)
+    assert [c["what"] for c in calls] == ["Software Engineer", "Software Engineer I"]
+    assert "Python added 1" in out["run_notes"][0]
+
+
+def test_target_reached_skips_top_up(monkeypatch):
+    monkeypatch.setattr(nodes, "choose_tool_calls", lambda *a: None)
+    calls = []
+    monkeypatch.setattr(tools, "search_jobs", make_fake_search(300, calls))
+    s = state(plan={"titles": ["Data Analyst", "BI Analyst"], "location": "Bangalore",
+                    "country": "in", "date_range": 30, "target_count": 250})
+    out = nodes.fetch_postings(s)
+    assert len(calls) == 1
+    assert any("Target reached" in n for n in out["run_notes"])
