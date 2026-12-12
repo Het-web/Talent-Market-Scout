@@ -188,14 +188,15 @@ def pay_summary(basis, country, want_currency=None):
 
 
 def skills_summary(basis, top=15):
-    """Share of LLM-labelled postings mentioning each skill, counted once per posting."""
-    with_skills = [p for p in basis if p.get("labelled_by", "llm") == "llm"]
+    """Share of LLM-read postings mentioning each skill, counted once per posting."""
+    llm_read = [p for p in basis if p.get("labelled_by", "llm") == "llm"]
     c = Counter()
-    for p in with_skills:
+    for p in llm_read:
         c.update(set(canonical_skills(p.get("skills"))))
-    n = len(with_skills)
+    n = len(llm_read)
     ranked = sorted(c.items(), key=lambda kv: (-kv[1], kv[0].casefold()))[:top]
     return {"basis_postings": n,
+            "with_skills": sum(1 for p in llm_read if canonical_skills(p.get("skills"))),
             "top": [{"skill": s, "postings": k, "share": round(k / n, 3)} for s, k in ranked]}
 
 
@@ -247,4 +248,115 @@ def analyse_postings(postings, plan, search_log, request, now=None):
     return {"basis": basis_name, "coverage": coverage(postings),
             "demand": demand_summary(basis, postings, search_log, plan["titles"][0], now),
             "pay": pay_summary(basis, plan["country"], request.get("currency")),
-            "skills": skills_summary(basis)}
+            "skills": skills_summary(basis),
+            "top_titles": Counter(" ".join(str(p.get("title", "")).split())
+                                  for p in basis).most_common(5)}
+
+
+HIGH_N, MEDIUM_N = 30, 10
+PAY_SPREAD_MAX = 0.5          # middle 50% wider than half the median = mixed evidence
+SKILL_SIGNAL_MIN = 0.25       # top skill in under 25% of postings = mixed evidence
+COMPETITIVE_EMPLOYERS = 20
+CONCENTRATION_MAX = 0.5
+COMPETITIVE_VOLUME = 500
+
+
+def confidence(n, consistent=True):
+    """High: 30+ postings AND consistent. Medium: 10-29, or 30+ but mixed. Low: under 10."""
+    if n >= HIGH_N:
+        return "High" if consistent else "Medium"
+    return "Medium" if n >= MEDIUM_N else "Low"
+
+
+def _money(x, cur):
+    return f"{cur} {x:,}"
+
+
+def build_facts(a):
+    """Every number the brief may contain, with its posting count and confidence."""
+    d, pay, sk = a["demand"], a["pay"], a["skills"]
+    n, adj = d["analysed"], a["basis"] != "exact"
+    exact_n = d["relevance"].get("exact", 0)
+    facts = []
+    vol = d.get("market_volume") or {}
+    f = f"{n} relevant postings analysed ({exact_n} exact-title matches)"
+    if vol.get("total_available") is not None:
+        f += (f"; Adzuna lists {vol['total_available']} postings for '{vol['what']}' "
+              f"in the last {vol['days']} days")
+    facts.append({"id": "demand_volume", "fact": f, "postings": n,
+                  "confidence": confidence(n, not adj)})
+    r = d["recency"]
+    if r["dated"]:
+        facts.append({"id": "demand_recency", "postings": r["dated"],
+                      "fact": f"{r['last_7_days']} of {r['dated']} dated postings were posted "
+                              f"in the last 7 days; median age {r['median_age_days']} days",
+                      "confidence": confidence(r["dated"], not adj)})
+    if d["top_employers"]:
+        top = ", ".join(f"{e['company']} ({e['postings']})" for e in d["top_employers"][:3])
+        facts.append({"id": "demand_employers", "postings": n,
+                      "fact": f"{d['distinct_employers']} distinct employers; the top 5 account "
+                              f"for {round(d['top5_share'] * 100)}% of postings; largest: {top}",
+                      "confidence": confidence(n, not adj)})
+    q = pay["annual"]
+    if q:
+        spread = (q["p75"] - q["p25"]) / q["median"] if q["median"] else 1.0
+        facts.append({"id": "pay_band", "postings": q["n"],
+                      "fact": f"Disclosed annual pay: median {_money(q['median'], pay['currency'])}, "
+                              f"middle 50% {_money(q['p25'], pay['currency'])} to "
+                              f"{_money(q['p75'], pay['currency'])}, from {q['n']} postings",
+                      "confidence": confidence(q["n"], spread <= PAY_SPREAD_MAX and not adj)})
+    facts.append({"id": "pay_disclosure", "postings": pay["basis_postings"],
+                  "fact": f"{pay['disclosed']} of {pay['basis_postings']} postings "
+                          f"({round(pay['disclosed_share'] * 100)}%) disclose pay; "
+                          f"{pay['predicted']} have only an Adzuna estimate and {pay['none']} have none",
+                  "confidence": confidence(pay["basis_postings"], not adj)})
+    if sk["top"]:
+        top = ", ".join(f"{s['skill']} ({round(s['share'] * 100)}%)" for s in sk["top"][:5])
+        m = sk["with_skills"]
+        facts.append({"id": "skills_top", "postings": m,
+                      "fact": f"Of {sk['basis_postings']} postings read by the LLM, {m} name at "
+                              f"least one skill; most requested: {top}",
+                      "confidence": confidence(m, sk["top"][0]["share"] >= SKILL_SIGNAL_MIN
+                                               and not adj)})
+    return facts
+
+
+def hiring_outlook(a):
+    """Deterministic rule -> (rating, one-line reason). We see demand, not talent supply."""
+    d = a["demand"]
+    n, exact = d["analysed"], d["relevance"].get("exact", 0)
+    vol = (d.get("market_volume") or {}).get("total_available") or n
+    if n == 0:
+        return ("Hard to fill", "No relevant postings were found, so there is no market "
+                                "evidence; treat this as a hard search.")
+    if exact < MIN_EXACT_FOR_BASIS:
+        return ("Hard to fill", f"Only {exact} postings match the exact role, so the specialist "
+                                "talent pool is likely thin; expect a longer search or premium pay.")
+    if (d["distinct_employers"] >= COMPETITIVE_EMPLOYERS
+            and d["top5_share"] < CONCENTRATION_MAX) or vol >= COMPETITIVE_VOLUME:
+        return ("Competitive", f"{d['distinct_employers']} employers are hiring for this profile "
+                               f"(top 5 hold {round(d['top5_share'] * 100)}% of postings), so pay "
+                               "and ad quality will decide who wins candidates.")
+    return ("Favourable", f"Demand is modest ({vol} postings, {d['distinct_employers']} employers), "
+                          "so a standard offer should attract candidates.")
+
+
+def brief_caveats(a, retries):
+    c, n = [], a["demand"]["analysed"]
+    if retries:
+        c.append(f"The search was broadened {retries} time(s) to find enough postings.")
+    if n < HIGH_N:
+        c.append(f"Only {n} relevant postings were found; treat findings as directional.")
+    if a["basis"] != "exact":
+        c.append("Too few exact-title matches; the analysis includes adjacent roles.")
+    if a["coverage"]["labelled_by_rule"]:
+        c.append(f"{a['coverage']['labelled_by_rule']} postings were labelled by a title rule "
+                 "(LLM batch cap or failure); skills come only from LLM-read postings.")
+    if not a["pay"]["annual"]:
+        c.append("No analysed posting disclosed a salary; no pay band is given.")
+    return c
+
+
+def suggested_title(a, role):
+    top = a.get("top_titles") or []
+    return top[0][0] if top and top[0][1] >= 2 else role

@@ -63,3 +63,71 @@ class PostingFacts(BaseModel):
 
 class BatchFacts(BaseModel):
     items: list[PostingFacts]
+
+
+Confidence = Literal["High", "Medium", "Low"]
+OutlookRating = Literal["Favourable", "Competitive", "Hard to fill"]
+
+
+class Insight(BaseModel):
+    id: str
+    text: str
+    confidence: Confidence
+    postings: int = Field(ge=0, description="Number of postings behind this insight")
+
+
+class SalaryBand(BaseModel):
+    currency: str
+    p25: int
+    median: int
+    p75: int
+    postings: int = Field(ge=0, description="Disclosed salaries behind the band")
+
+
+class Recommendations(BaseModel):
+    job_title: str
+    salary_band: Optional[SalaryBand]
+    salary_note: str
+    top_skills: list[str]
+
+
+class HiringOutlook(BaseModel):
+    rating: OutlookRating
+    reason: str
+
+
+class RunNotes(BaseModel):
+    data_source: str
+    questions_asked: list[str]
+    answers_given: list[str]
+    postings_fetched: int
+    postings_analysed: int
+    analysis_basis: str
+    retries_used: int
+    api_calls: int
+    llm_models_used: dict
+    assumptions: list[str]
+    log: list[str]
+
+
+class Brief(BaseModel):
+    role: str
+    location: str
+    generated_at: str
+    summary: str
+    caveats: list[str]
+    insights: list[Insight]
+    recommendations: Recommendations
+    hiring_outlook: HiringOutlook
+    run_notes: RunNotes
+
+
+class InsightText(BaseModel):
+    id: str = Field(description="The fact id exactly as given")
+    text: str = Field(description="One sentence for a client, numbers copied exactly")
+
+
+class BriefProse(BaseModel):
+    """The ONLY part of the brief the LLM writes."""
+    summary: str = Field(description="2-3 sentences on the market for this role and location")
+    insights: list[InsightText]

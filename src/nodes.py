@@ -5,15 +5,20 @@ import math
 import re
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.types import interrupt
 
 from src import config, tools
 from src.llm import USAGE, structured_call, tool_call
-from src.schemas import BatchFacts, BroadenSuggestion, ClarityCheck, SearchPlan
+from src.schemas import (BatchFacts, Brief, BriefProse, BroadenSuggestion, ClarityCheck,
+                         HiringOutlook, Insight, Recommendations, RunNotes, SalaryBand,
+                         SearchPlan)
 from src.tools import SUPPORTED_COUNTRIES, adzuna_search
-from src.analysis import analyse_postings, canonical_skills, dedupe_postings, relevant_count
+from src.analysis import (analyse_postings, brief_caveats, build_facts, canonical_skills,
+                          dedupe_postings, hiring_outlook, relevant_count, suggested_title)
+from src.report import allowed_numbers, unsupported_numbers
 
 MAX_CLARIFY_ROUNDS = 2
 FALLBACK_Q = "Could you restate the job role and the city/region and country to search?"
@@ -72,6 +77,17 @@ For EACH numbered posting return exactly one item with the same ref.
   Use [] if none. Short names (e.g. "SQL", "Power BI").
 - pay_period: only if the text states it ("per hour", "per month", "LPA" = annual);
   otherwise "unknown".
+"""
+
+BRIEF_SYSTEM = """You write a short talent-market brief for a recruiting client.
+You receive FACTS computed in code from real job postings.
+- Use ONLY the facts. Copy every number exactly as written (same digits, same currency
+  code). Never calculate, round, convert, estimate or add a number.
+- summary: 2-3 sentences on the market for this role and location; mention the hiring
+  outlook rating.
+- insights: one item per fact, with the same id, one clear sentence a client can act on.
+  If a fact's confidence is Low, say the evidence is thin.
+- Plain business English, no markdown.
 """
 
 CLARITY_SYSTEM = f"""You check whether a hiring request is specific enough to search a jobs API.
@@ -383,8 +399,75 @@ def analyse(state):
     return {"analysis": a, "run_notes": notes}
 
 
+
+def write_prose(context):
+    """One LLM call -> BriefProse or None. Tests replace this function."""
+    return structured_call(BriefProse, [SystemMessage(BRIEF_SYSTEM),
+                                        HumanMessage(json.dumps(context, ensure_ascii=False))])
+
+
 def write_brief(state):
-    return {"brief": {"summary": f"STUB brief from {len(state['postings'])} postings."}}
+    """Python decides every number, confidence tag and the outlook; the LLM only phrases
+    them. Any LLM sentence with a number not in the facts is replaced by the fact text."""
+    a, plan, req = state["analysis"], state["plan"], state["request"]
+    facts = build_facts(a)
+    rating, reason = hiring_outlook(a)
+    allowed = allowed_numbers([f["fact"] for f in facts]
+                              + [reason, req["role"], req["location"], *plan["titles"]])
+    texts = {f["id"]: f["fact"] + "." for f in facts}          # template fallback
+    summary = (f"{a['demand']['analysed']} relevant postings were analysed for {req['role']} "
+               f"in {req['location']}. Hiring outlook: {rating}. {reason}")
+    notes = []
+    prose = write_prose({"role": req["role"], "location": req["location"], "facts": facts,
+                         "hiring_outlook": {"rating": rating, "reason": reason}})
+    if prose is None:
+        notes.append("Brief: LLM prose failed on every model; template sentences used.")
+    else:
+        bad = unsupported_numbers(prose.summary, allowed)
+        if bad:
+            notes.append(f"Brief: LLM summary used numbers not in the data {bad}; template used.")
+        else:
+            summary = prose.summary
+        for it in prose.insights:
+            if it.id not in texts:
+                continue
+            bad = unsupported_numbers(it.text, allowed)
+            if bad:
+                notes.append(f"Brief: insight '{it.id}' used numbers not in the data {bad}; "
+                             "fact text used.")
+            else:
+                texts[it.id] = it.text
+    log = list(state.get("run_notes", [])) + notes
+    pay, q = a["pay"], a["pay"]["annual"]
+    if q:
+        band = SalaryBand(currency=pay["currency"], p25=q["p25"], median=q["median"],
+                          p75=q["p75"], postings=q["n"])
+        salary_note = ("Directional only: based on fewer than 10 disclosed salaries."
+                       if q["n"] < 10 else "Based on employer-disclosed salaries only.")
+    else:
+        band = None
+        salary_note = "No analysed posting disclosed a salary, so no band is given (not estimated)."
+    brief = Brief(
+        role=req["role"], location=req["location"],
+        generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        summary=summary, caveats=brief_caveats(a, state.get("retries", 0)),
+        insights=[Insight(id=f["id"], text=texts[f["id"]], confidence=f["confidence"],
+                          postings=f["postings"]) for f in facts],
+        recommendations=Recommendations(
+            job_title=suggested_title(a, req["role"]), salary_band=band,
+            salary_note=salary_note, top_skills=[s["skill"] for s in a["skills"]["top"][:5]]),
+        hiring_outlook=HiringOutlook(rating=rating, reason=reason),
+        run_notes=RunNotes(
+            data_source="Adzuna API (https://www.adzuna.com)",
+            questions_asked=state.get("questions", []), answers_given=state.get("answers", []),
+            postings_fetched=len(state.get("postings", [])),
+            postings_analysed=a["demand"]["analysed"], analysis_basis=a["basis"],
+            retries_used=state.get("retries", 0), api_calls=state.get("api_calls", 0),
+            llm_models_used=dict(USAGE),
+            assumptions=[x for x in log if x.startswith("Assumption")], log=log))
+    return {"brief": brief.model_dump(), "run_notes": notes}
+
+
 
 
 def extract_batch(role, batch):
