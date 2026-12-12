@@ -9,6 +9,7 @@ class Request(TypedDict):
     seniority: Optional[str]   # e.g. "senior"; None = not specified
     remote: Optional[str]      # "remote" / "onsite" / "hybrid"; None = any
     currency: Optional[str]    # e.g. "INR"; None = use the country's default
+    country: Optional[str]     # Adzuna country code, e.g. "in"; set by check_clarity
 
 
 class Plan(TypedDict):
@@ -31,6 +32,7 @@ class AgentState(TypedDict, total=False):
     questions: list[str]       # all clarifying questions asked (for run notes)
     answers: list[str]         # all answers given, same order
     clarify_rounds: int        # how many times we paused; capped at 2
+    pending_questions: list[str]  # questions check_clarity wants asked next
     plan: Plan
     postings: list[dict]       # deduped, normalized postings
     api_calls: int             # Adzuna HTTP calls used this run (cap in config)

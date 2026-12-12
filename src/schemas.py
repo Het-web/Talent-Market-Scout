@@ -1,0 +1,35 @@
+"""Pydantic models the LLM must fill (structured output, never parsed free text)."""
+from typing import Optional
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class RefinedRequest(BaseModel):
+    role: str = Field(description="Specific job title to search, e.g. 'Software Engineer'")
+    location: str = Field(description="City or region, e.g. 'Bangalore' or 'Texas'")
+    seniority: Optional[str] = Field(None, description="e.g. 'junior', 'senior'; null if not given")
+    remote: Optional[str] = Field(None, description="'remote', 'onsite' or 'hybrid'; null if not given")
+    currency: Optional[str] = Field(None, description="ISO code like 'INR' ONLY if the user stated one")
+    country: Optional[str] = Field(None, description="Two-letter lowercase Adzuna country code, or null")
+
+    @field_validator("country")
+    @classmethod
+    def _lower(cls, v):
+        return v.strip().lower() if isinstance(v, str) and v.strip() else None
+
+
+class ClarityCheck(BaseModel):
+    is_clear: bool = Field(description="True if the request can be searched as is")
+    reason: str = Field(description="One sentence: why clear or unclear")
+    questions: list[str] = Field(default_factory=list,
+                                 description="1-3 short questions if unclear, else empty")
+    refined_request: RefinedRequest
+    assumptions: list[str] = Field(default_factory=list,
+                                   description="Anything assumed, e.g. 'Texas = whole state'")
+
+    @model_validator(mode="after")
+    def _questions_when_unclear(self):
+        # An "unclear" verdict with nothing to ask would stall the graph.
+        if not self.is_clear and not self.questions:
+            raise ValueError("questions must be non-empty when is_clear is false")
+        return self

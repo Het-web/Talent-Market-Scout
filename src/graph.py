@@ -47,17 +47,27 @@ def build_graph(checkpointer=None):
 
 
 if __name__ == "__main__":
+    # Interactive dev run: python -m src.graph "Engineer" "Texas"
+    import sys
+    import uuid
+
     from langgraph.types import Command
+
+    role = sys.argv[1] if len(sys.argv) > 1 else "Engineer"
+    location = sys.argv[2] if len(sys.argv) > 2 else "Texas"
     graph = build_graph()
-    cfg = {"configurable": {"thread_id": "demo-1"}}
-    req = {"role": "Engineer", "location": "Texas",
-           "seniority": None, "remote": None, "currency": None}
-    graph.invoke({"request": req}, cfg)
-    snap = graph.get_state(cfg)
-    print("Paused at:", snap.next)
-    print("Questions:", snap.tasks[0].interrupts[0].value["questions"])
-    final = graph.invoke(Command(resume="software"), cfg)
-    print("Role after resume:", final["request"]["role"])
-    print("Postings:", len(final["postings"]), "Retries:", final["retries"])
-    print("Brief:", final["brief"]["summary"])
-    print("Run notes:", final["run_notes"])
+    cfg = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    req = {"role": role, "location": location, "seniority": None,
+           "remote": None, "currency": None}
+    result = graph.invoke({"request": req}, cfg)
+    while graph.get_state(cfg).next:  # non-empty = paused at interrupt()
+        qs = graph.get_state(cfg).tasks[0].interrupts[0].value["questions"]
+        print("\nAgent asks:")
+        for q in qs:
+            print(" -", q)
+        result = graph.invoke(Command(resume=input("Your answer: ")), cfg)
+    print("\nRefined request:", result["request"])
+    print("Questions:", result["questions"])
+    print("Answers:", result["answers"])
+    print("Run notes:", result["run_notes"])
+    print("Brief:", result["brief"]["summary"])

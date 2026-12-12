@@ -1,7 +1,27 @@
+import pytest
 from langgraph.types import Command
 
-from src import config
+from src import config, nodes
 from src.graph import build_graph, route_after_clarity, route_after_fetch
+from src.schemas import ClarityCheck, RefinedRequest
+
+
+def fake_assess(request, questions, answers):
+    """Mimics the LLM: 'Engineer' is vague until a non-blank answer arrives."""
+    answered = [a for a in answers if a.strip()]
+    role = request["role"]
+    if answered and role.lower() == "engineer":
+        role = f"{answered[-1]} {role}"
+    refined = RefinedRequest(role=role, location=request["location"], country="us")
+    if role.strip().lower() == "engineer":
+        return ClarityCheck(is_clear=False, reason="role too broad",
+                            questions=["Which kind of engineer?"], refined_request=refined)
+    return ClarityCheck(is_clear=True, reason="specific", refined_request=refined)
+
+
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    monkeypatch.setattr(nodes, "assess_clarity", fake_assess)
 
 
 def req(role):
@@ -27,7 +47,6 @@ def test_clear_request_runs_straight_through():
     cfg = {"configurable": {"thread_id": "t-clear"}}
     out = g.invoke(req("Data Analyst"), cfg)
     assert out["questions"] == [] and "brief" in out
-    # stub fetch: 12 -> 24 -> 36 postings, so 2 broadens
     assert out["retries"] == 2 and len(out["postings"]) == 36
 
 
@@ -35,7 +54,9 @@ def test_vague_request_pauses_and_resumes_same_thread():
     g = build_graph()
     cfg = {"configurable": {"thread_id": "t-vague"}}
     g.invoke(req("Engineer"), cfg)
-    assert g.get_state(cfg).next == ("clarify",)
+    snap = g.get_state(cfg)
+    assert snap.next == ("clarify",)
+    assert snap.tasks[0].interrupts[0].value["questions"] == ["Which kind of engineer?"]
     out = g.invoke(Command(resume="software"), cfg)
     assert out["request"]["role"] == "software Engineer"
     assert out["answers"] == ["software"] and "brief" in out
