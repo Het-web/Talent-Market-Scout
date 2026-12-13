@@ -5,7 +5,14 @@ A human-in-the-loop LangGraph agent that turns a hiring request into an evidence
 **Salary and vacancy data: The Adzuna API (https://www.adzuna.co.uk). No scraping.**
 
 ---
+## Live Demo
 
+**Live Link:** [Access Here](https://talent-market-scout-nyvirbs2yf9mgrhi8krf8p.streamlit.app/)
+
+For access credentials email: hetbpms@gmail.com
+
+
+---
 ## Sample Output
 
 - **Clear request (no pause):** [`samples/data_analyst_bangalore/brief.md`](samples/data_analyst_bangalore/brief.md) — "Data Analyst" in "Bangalore"
