@@ -403,7 +403,8 @@ def analyse(state):
 def write_prose(context):
     """One LLM call -> BriefProse or None. Tests replace this function."""
     return structured_call(BriefProse, [SystemMessage(BRIEF_SYSTEM),
-                                        HumanMessage(json.dumps(context, ensure_ascii=False))])
+                                        HumanMessage(json.dumps(context, ensure_ascii=False))],
+                           critical=True)
 
 
 def write_brief(state):

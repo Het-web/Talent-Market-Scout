@@ -23,6 +23,9 @@ from src import config
 
 COOLDOWN_S = 60
 BROKEN_S = 3600
+CRITICAL_WAIT_S = 20          # critical calls: one wait, then one more pass over the chain
+_sleep = time.sleep           # patched in tests
+_broken: set[str] = set()     # bad key / unknown model: never retried this run
 _cooldown_until: dict[str, float] = {}   # model label -> monotonic time usable again
 USAGE: Counter = Counter()               # successful calls per model (for run notes)
 ERROR_LOG = "tmp/llm_errors.log"         # full text of every failed attempt; None disables
@@ -79,53 +82,66 @@ def _kind(exc) -> str:
     return "bad_output"
 
 
-def run_with_fallback(make_runner, messages, what):
-    """make_runner(chat_model) -> runnable. Returns (output, label) or (None, None)."""
+def run_with_fallback(make_runner, messages, what, critical=False):
+    """make_runner(chat_model, attempt) -> runnable. Returns (output, label) or (None, None).
+    Normal calls skip cooled-down models (fast, never blocks). Critical calls (the brief:
+    one per run, user-facing) ignore cooldowns and, if every model fails, wait
+    CRITICAL_WAIT_S and try the chain once more."""
     chain = get_chain()
-    now = time.monotonic()
-    candidates = [c for c in chain if _cooldown_until.get(c[0], 0) <= now] or chain
-    skipped = [c[0] for c in chain if c not in candidates]
-    if skipped:
-        print(f"[llm] {what}: skipping cooled-down model(s) {skipped}", file=sys.stderr)
     problems = []
-    for label, llm in candidates:
-        msgs = list(messages)
-        for attempt in (1, 2):
-            try:
-                out = make_runner(llm).invoke(msgs)
-                if out is None:
-                    raise ValueError("model returned no structured output")
-                USAGE[label] += 1
-                return out, label
-            except Exception as exc:
-                kind = _kind(exc)
-                _log_error(what, label, attempt, kind, exc)
-                problems.append(f"{label}: {kind} ({str(exc)[:120]})")
-                if kind == "busy":
-                    _cooldown_until[label] = time.monotonic() + COOLDOWN_S
-                    break
-                if kind == "broken":
-                    _cooldown_until[label] = time.monotonic() + BROKEN_S
-                    break
-                if attempt == 1:   # one repair attempt on the same model
-                    msgs = list(messages) + [HumanMessage(
-                        f"Your previous answer was invalid: {str(exc)[:500]}\n"
-                        "Reply again, following the schema exactly.")]
+    for p in range(2 if critical else 1):
+        if p:
+            print(f"[llm] {what}: every model failed; waiting {CRITICAL_WAIT_S}s for one "
+                  "more pass", file=sys.stderr)
+            _sleep(CRITICAL_WAIT_S)
+        now = time.monotonic()
+        usable = [c for c in chain if c[0] not in _broken]
+        candidates = usable if critical else (
+            [c for c in usable if _cooldown_until.get(c[0], 0) <= now] or usable)
+        skipped = [c[0] for c in chain if c not in candidates]
+        if skipped:
+            print(f"[llm] {what}: skipping model(s) {skipped}", file=sys.stderr)
+        for label, llm in candidates:
+            msgs = list(messages)
+            for attempt in (1, 2):
+                try:
+                    out = make_runner(llm, attempt).invoke(msgs)
+                    if out is None:
+                        raise ValueError("model returned no structured output")
+                    USAGE[label] += 1
+                    return out, label
+                except Exception as exc:
+                    kind = _kind(exc)
+                    _log_error(what, label, attempt, kind, exc)
+                    problems.append(f"{label}: {kind} ({str(exc)[:120]})")
+                    if kind == "busy":
+                        _cooldown_until[label] = time.monotonic() + COOLDOWN_S
+                        break
+                    if kind == "broken":
+                        _broken.add(label)
+                        break
+                    if attempt == 1:   # one repair attempt on the same model
+                        msgs = list(messages) + [HumanMessage(
+                            f"Your previous answer was invalid: {str(exc)[:500]}\n"
+                            "Reply again, following the schema exactly.")]
     print(f"[llm] {what} failed on every model: {problems[-3:]}", file=sys.stderr)
     return None, None
 
 
-def structured_call(schema, messages):
-    """Pydantic object, or None if every model failed."""
+def structured_call(schema, messages, critical=False):
+    """Pydantic object, or None if every model failed. Attempt 1 uses function calling;
+    the repair attempt uses json_schema, since providers fail the two in different ways."""
     out, _ = run_with_fallback(
-        lambda llm: llm.with_structured_output(schema, method="function_calling"),
-        messages, schema.__name__)
+        lambda llm, attempt: llm.with_structured_output(
+            schema, method="function_calling" if attempt == 1 else "json_schema"),
+        messages, schema.__name__, critical)
     return out
 
 
 def tool_call(tool_list, messages):
     """AIMessage (may contain no tool_calls), or None if every model failed."""
-    out, _ = run_with_fallback(lambda llm: llm.bind_tools(tool_list), messages, "tool call")
+    out, _ = run_with_fallback(lambda llm, attempt: llm.bind_tools(tool_list),
+                               messages, "tool call")
     return out
 
 

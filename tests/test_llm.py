@@ -74,3 +74,31 @@ def test_bad_key_skips_model(monkeypatch):
 def test_all_models_fail_returns_none(monkeypatch):
     chain(monkeypatch, Runner([APIErr(500)]), Runner([ValueError("x"), ValueError("y")]))
     assert llm.structured_call(ClarityCheck, ["m"]) is None
+
+
+def test_critical_ignores_cooldown(monkeypatch):
+    chain(monkeypatch, Runner(["OK"]))
+    llm._cooldown_until["m0"] = float("inf")
+    assert llm.structured_call(ClarityCheck, ["m"], critical=True) == "OK"
+
+
+def test_critical_waits_and_retries_once(monkeypatch):
+    chain(monkeypatch, Runner([APIErr(429), "OK"]))
+    waits = []
+    monkeypatch.setattr(llm, "_sleep", waits.append)
+    assert llm.structured_call(ClarityCheck, ["m"], critical=True) == "OK"
+    assert waits == [llm.CRITICAL_WAIT_S]
+
+
+def test_repair_attempt_switches_to_json_schema(monkeypatch):
+    methods = []
+
+    class M(Model):
+        def with_structured_output(self, schema, method=None):
+            methods.append(method)
+            return self.runner
+
+    monkeypatch.setattr(llm, "get_chain",
+                        lambda: [("m0", M(Runner([ValueError("bad"), "OK"])))])
+    assert llm.structured_call(ClarityCheck, ["m"]) == "OK"
+    assert methods == ["function_calling", "json_schema"]

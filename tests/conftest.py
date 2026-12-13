@@ -12,7 +12,9 @@ def no_network_llm(monkeypatch):
         raise RuntimeError("real LLM called in a test; patch the node helper")
     monkeypatch.setattr(llm, "get_chain", _blocked)
     monkeypatch.setattr(llm, "ERROR_LOG", None)
+    monkeypatch.setattr(llm, "_sleep", lambda s: None)
     llm._cooldown_until.clear()
+    llm._broken.clear()
     llm.USAGE.clear()
 
 
