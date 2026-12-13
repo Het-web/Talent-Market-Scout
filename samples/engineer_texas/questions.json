@@ -1,6 +1,7 @@
 {
   "questions": [
-    "Which engineering discipline are you looking for? Options: Software Engineer, Civil Engineer, Mechanical Engineer, Electrical Engineer, Other (please specify)."
+    "Which type of engineer are you looking for? Options: Software Engineer, Civil Engineer, Mechanical Engineer, Electrical Engineer, or other specific engineering role.",
+    "Do you have a preferred city within Texas, or should we search the entire state?"
   ],
   "answers": [
     "software, whole state"

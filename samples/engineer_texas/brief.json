@@ -1,45 +1,45 @@
 {
   "role": "Software Engineer",
   "location": "Texas",
-  "generated_at": "2026-12-13 06:19 UTC",
-  "summary": "In Texas, software engineering demand is strong, with 259 exact-title postings and a broader pool of 3,923 recent listings. Employers are actively hiring, reflected in a Competitive outlook, so compensation and job quality will be key differentiators.",
+  "generated_at": "2026-12-13 06:34 UTC",
+  "summary": "Texas demand for Software Engineers is active and broad, with 123 distinct employers hiring and a Competitive outlook in which pay and ad quality will decide who wins candidates. Postings are fresh — 123 of 250 dated postings appeared in the last 7 days — so employers are competing for attention in a crowded market.",
   "caveats": [],
   "insights": [
     {
       "id": "demand_volume",
-      "text": "There are 259 exact-title postings and 3,923 broader postings for Software Engineer in Texas, indicating robust employer demand.",
+      "text": "We analysed 250 relevant postings (250 exact-title matches), a sample of the 3920 postings Adzuna lists for 'Software Engineer' in Texas over the last 30 days.",
       "confidence": "High",
-      "postings": 259
+      "postings": 250
     },
     {
       "id": "demand_recency",
-      "text": "130 of 259 postings were added in the last 7 days and the median posting age is 6.9 days, showing very recent hiring activity.",
+      "text": "Hiring is current: 123 of 250 dated postings were posted in the last 7 days, with a median age of 7.5 days.",
       "confidence": "High",
-      "postings": 259
+      "postings": 250
     },
     {
       "id": "demand_employers",
-      "text": "122 distinct employers are hiring, with the top 5 accounting for 33% of postings; the largest single employers are Elastic (36), DataAnnotation (21) and Apex Systems (10).",
+      "text": "Demand is spread across 123 distinct employers, but the top 5 hold 32% of postings, led by Elastic (36), DataAnnotation (16) and Apex Systems (10).",
       "confidence": "High",
-      "postings": 259
+      "postings": 250
     },
     {
       "id": "pay_band",
-      "text": "From 30 postings that disclose pay, the median annual salary is USD 150,000 and the middle 50% range is USD 124,800 to USD 197,000.",
+      "text": "Among the 31 postings that disclose pay, the median is USD 150,000 and the middle 50% sits between USD 124,800 and USD 194,000.",
       "confidence": "High",
-      "postings": 30
+      "postings": 31
     },
     {
       "id": "pay_disclosure",
-      "text": "Only 30 of 259 postings (12%) disclose pay, while 229 rely on an Adzuna estimate and none omit compensation entirely.",
+      "text": "Only 31 of 250 postings (12%) disclose pay, while 219 carry only an Adzuna estimate and 0 have none, so most advertised figures are not employer-stated.",
       "confidence": "High",
-      "postings": 259
+      "postings": 250
     },
     {
       "id": "skills_top",
-      "text": "146 of 259 postings list at least one skill, with the most requested being DevOps (7%), Machine Learning (7%), Java (6%), full-stack (5%) and back-end (5%).",
+      "text": "Evidence is thin here: of the 250 postings read, 127 name at least one skill, led by AI (9%), Java (6%), C++ (5%), search (5%) and Linux (4%).",
       "confidence": "Medium",
-      "postings": 146
+      "postings": 127
     }
   ],
   "recommendations": {
@@ -48,56 +48,58 @@
       "currency": "USD",
       "p25": 124800,
       "median": 150000,
-      "p75": 197000,
-      "postings": 30
+      "p75": 194000,
+      "postings": 31
     },
     "salary_note": "Based on employer-disclosed salaries only.",
     "top_skills": [
-      "DevOps",
-      "Machine Learning",
+      "AI",
       "Java",
-      "full-stack",
-      "back-end"
+      "C++",
+      "search",
+      "Linux"
     ]
   },
   "hiring_outlook": {
     "rating": "Competitive",
-    "reason": "122 employers are hiring for this profile (top 5 hold 33% of postings), so pay and ad quality will decide who wins candidates."
+    "reason": "123 employers are hiring for this profile (top 5 hold 32% of postings), so pay and ad quality will decide who wins candidates."
   },
   "run_notes": {
     "data_source": "Adzuna API (https://www.adzuna.com)",
     "questions_asked": [
-      "Which engineering discipline are you looking for? Options: Software Engineer, Civil Engineer, Mechanical Engineer, Electrical Engineer, Other (please specify)."
+      "Which type of engineer are you looking for? Options: Software Engineer, Civil Engineer, Mechanical Engineer, Electrical Engineer, or other specific engineering role.",
+      "Do you have a preferred city within Texas, or should we search the entire state?"
     ],
     "answers_given": [
       "software, whole state"
     ],
-    "postings_fetched": 283,
-    "postings_analysed": 259,
+    "postings_fetched": 281,
+    "postings_analysed": 250,
     "analysis_basis": "exact",
     "retries_used": 0,
     "api_calls": 6,
     "llm_models_used": {
-      "groq:openai/gpt-oss-120b": 8,
-      "nebius:zai-org/GLM-5.3-Flash": 10
+      "groq:openai/gpt-oss-120b": 10,
+      "nebius:zai-org/GLM-5.3-Flash": 7,
+      "nebius:openai/gpt-oss-120b": 1
     },
     "assumptions": [
       "Assumption: unstated pay periods inferred from magnitude (annual floor 15000 USD)."
     ],
     "log": [
       "Request: Engineer, Texas",
-      "Clarity: clear. The role is now a specific job title (Software Engineer) and the location maps to a single supported country (US).",
+      "Clarity: clear. The role is now a specific engineering type (Software Engineer) and the location maps to a single supported country (US, Texas).",
       "Plan rationale: These titles capture the core role of a software engineer and common synonym variations used in job postings.",
       "Plan: titles=['Software Engineer', 'Software Developer', 'Software Engineer (Developer)', 'Software Engineer (Programmer)'], location='Texas', country=us, last 30 days, target 250 postings.",
       "Fetch: model chose 1 call(s); Python added 3 to cover the plan.",
-      "Searched 'Software Engineer' in 'Texas' (5 page(s)): 250 fetched, 237 new unique, 3923 available.",
-      "Searched 'Software Developer' in 'Texas' (1 page(s)): 50 fetched, 46 new unique, 3996 available.",
+      "Searched 'Software Engineer' in 'Texas' (5 page(s)): 250 fetched, 235 new unique, 3920 available.",
+      "Searched 'Software Developer' in 'Texas' (1 page(s)): 50 fetched, 46 new unique, 3992 available.",
       "Target reached; skipped remaining tool calls.",
-      "Total unique postings: 283; API calls used: 6.",
-      "Extract: 283 new posting(s); 13 LLM batch(es) of up to 23 this step, 13 used this run.",
-      "Relevance so far: exact 259, adjacent 22, irrelevant 2, unclassified 0.",
-      "LLM calls by model so far: {'groq:openai/gpt-oss-120b': 7, 'nebius:zai-org/GLM-5.3-Flash': 10}",
-      "Analyse: basis=exact (259 postings); pay disclosed 30, predicted 229, none 0; skills from 259 LLM-labelled postings.",
+      "Total unique postings: 281; API calls used: 6.",
+      "Extract: 281 new posting(s); 13 LLM batch(es) of up to 23 this step, 13 used this run.",
+      "Relevance so far: exact 250, adjacent 26, irrelevant 5, unclassified 0.",
+      "LLM calls by model so far: {'groq:openai/gpt-oss-120b': 10, 'nebius:zai-org/GLM-5.3-Flash': 6, 'nebius:openai/gpt-oss-120b': 1}",
+      "Analyse: basis=exact (250 postings); pay disclosed 31, predicted 219, none 0; skills from 250 LLM-labelled postings.",
       "Assumption: unstated pay periods inferred from magnitude (annual floor 15000 USD)."
     ]
   }

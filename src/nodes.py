@@ -85,6 +85,10 @@ You receive FACTS computed in code from real job postings.
   code). Never calculate, round, convert, estimate or add a number.
 - Posting counts measure employer DEMAND, not candidate supply. Never claim anything
   about how many candidates exist or how deep the talent pool is.
+- "Adzuna lists N postings" is the full market count for the SAME title; the analysed
+  postings are a sample of it. Never call it a broader or different pool.
+- Postings with only an Adzuna estimate did NOT disclose pay. Only "disclose pay" counts
+  as employer-stated compensation.
 - summary: 2-3 sentences on the market for this role and location; mention the hiring
   outlook rating.
 - insights: one item per fact, with the same id, one clear sentence a client can act on.
