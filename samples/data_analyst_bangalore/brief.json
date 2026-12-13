@@ -1,83 +1,82 @@
 {
   "role": "Data Analyst",
   "location": "Bangalore",
-  "generated_at": "2026-12-13 06:02 UTC",
-  "summary": "Bangalore's Data Analyst market is active and broad-based, with 43 relevant postings analysed and 39 distinct employers hiring. The hiring outlook is rated Competitive: with the top 5 employers holding only 21% of postings, pay and ad quality will decide who wins candidates. Fresh demand is strong, with 16 of 43 dated postings added in the last 7 days.",
-  "caveats": [
-    "145 postings were labelled by a title rule (LLM batch cap or failure); skills come only from LLM-read postings."
-  ],
+  "generated_at": "2026-12-13 06:15 UTC",
+  "summary": "In Bangalore, Data Analyst demand is robust with 47 exact-title postings and a broader pool of 201 recent listings. Hiring is competitive, driven by 42 employers and a fresh pipeline of recent ads, while low salary disclosure suggests compensation will be a key differentiator.",
+  "caveats": [],
   "insights": [
     {
       "id": "demand_volume",
-      "text": "We analysed 43 relevant postings, all exact-title matches, while Adzuna lists 201 postings for 'Data Analyst' in Bangalore over the last 30 days.",
+      "text": "There are 47 exact-title Data Analyst postings in Bangalore, while Adzuna lists 201 postings for the role in the last 30 days, indicating strong employer demand.",
       "confidence": "High",
-      "postings": 43
+      "postings": 47
     },
     {
       "id": "demand_recency",
-      "text": "Demand is fresh: 16 of 43 dated postings appeared in the last 7 days, with a median posting age of 9.3 days.",
+      "text": "Sixteen of the 47 postings were added in the last 7 days and the median posting age is 9.7 days, showing a fresh hiring pipeline.",
       "confidence": "High",
-      "postings": 43
+      "postings": 47
     },
     {
       "id": "demand_employers",
-      "text": "Hiring is spread across 39 distinct employers, with the top 5 holding 21% of postings; the largest are Eurofins GSC IT DC (3), Euromonitor (2) and Smiths Detection (2).",
+      "text": "Forty-two distinct employers are hiring, with the top five accounting for 21% of postings; the largest single employers are Eurofins GSC IT DC (3), Euromonitor (2) and Smiths Detection (2).",
       "confidence": "High",
-      "postings": 43
+      "postings": 47
     },
     {
       "id": "pay_band",
-      "text": "Disclosed annual pay shows a median of INR 1,450,000 with the middle 50% between INR 1,100,000 and INR 1,600,000, but the evidence is thin as this comes from only 5 postings.",
+      "text": "The disclosed median annual pay is INR 1,275,000 with a middle 50% range of INR 975,000 to INR 1,487,500 from 4 postings, but the evidence is thin.",
       "confidence": "Low",
-      "postings": 5
+      "postings": 4
     },
     {
       "id": "pay_disclosure",
-      "text": "Pay transparency is limited: only 5 of 43 postings (12%) disclose pay, none rely solely on an Adzuna estimate, and 38 give no pay information at all.",
+      "text": "Only 4 of 47 postings (8%) disclose pay, and the remaining 43 provide no salary information, highlighting low pay transparency.",
       "confidence": "High",
-      "postings": 43
+      "postings": 47
     },
     {
       "id": "skills_top",
-      "text": "Of the 43 postings read, 16 name at least one skill, led by SQL (9%), Data Analysis (5%), Data Modeling (5%), Data Visualization (5%) and Data Warehousing (5%).",
+      "text": "Twelve postings name at least one skill, most frequently SQL (6%), AI (4%), Data science (4%), Power BI (4%) and analytics (2%).",
       "confidence": "Medium",
-      "postings": 16
+      "postings": 12
     }
   ],
   "recommendations": {
     "job_title": "Data Analyst",
     "salary_band": {
       "currency": "INR",
-      "p25": 1100000,
-      "median": 1450000,
-      "p75": 1600000,
-      "postings": 5
+      "p25": 975000,
+      "median": 1275000,
+      "p75": 1487500,
+      "postings": 4
     },
     "salary_note": "Directional only: based on fewer than 10 disclosed salaries.",
     "top_skills": [
       "SQL",
-      "Data Analysis",
-      "Data Modeling",
-      "Data Visualization",
-      "Data Warehousing"
+      "AI",
+      "Data science",
+      "Power BI",
+      "analytics"
     ]
   },
   "hiring_outlook": {
     "rating": "Competitive",
-    "reason": "39 employers are hiring for this profile (top 5 hold 21% of postings), so pay and ad quality will decide who wins candidates."
+    "reason": "42 employers are hiring for this profile (top 5 hold 21% of postings), so pay and ad quality will decide who wins candidates."
   },
   "run_notes": {
     "data_source": "Adzuna API (https://www.adzuna.com)",
     "questions_asked": [],
     "answers_given": [],
     "postings_fetched": 191,
-    "postings_analysed": 43,
+    "postings_analysed": 47,
     "analysis_basis": "exact",
     "retries_used": 0,
-    "api_calls": 12,
+    "api_calls": 9,
     "llm_models_used": {
-      "groq:openai/gpt-oss-120b": 5,
-      "nebius:zai-org/GLM-5.3-Flash": 1
+      "groq:openai/gpt-oss-120b": 7,
+      "nebius:zai-org/GLM-5.3-Flash": 1,
+      "nebius:openai/gpt-oss-120b": 5
     },
     "assumptions": [
       "Assumption: unstated pay periods inferred from magnitude (annual floor 100000 INR)."
@@ -85,21 +84,19 @@
     "log": [
       "Request: Data Analyst, Bangalore",
       "Clarity: clear. The role 'Data Analyst' is specific and the location 'Bangalore' maps uniquely to India (in), a supported country.",
-      "Plan rationale: Searching for postings that match the exact role of Data Analyst in Bangalore, using common title variations to capture equivalent positions without expanding to different roles.",
+      "Plan rationale: Searching for postings that match the core role of Data Analyst in Bangalore, using common title variations to capture equivalent positions without expanding to different roles.",
       "Plan: titles=['Data Analyst', 'Data Analysis Specialist', 'Business Data Analyst', 'Data Insights Analyst'], location='Bangalore', country=in, last 30 days, target 250 postings.",
       "Fetch: model chose 1 call(s); Python added 3 to cover the plan.",
       "Searched 'Data Analyst' in 'Bangalore' (5 page(s)): 201 fetched, 191 new unique, 201 available.",
       "Searched 'Data Analysis Specialist' in 'Bangalore' (2 page(s)): 0 fetched, 0 new unique, 0 available.",
       "Searched 'Business Data Analyst' in 'Bangalore' (2 page(s)): 54 fetched, 0 new unique, 54 available.",
       "Searched 'Data Insights Analyst' in 'Bangalore' (2 page(s)): 3 fetched, 0 new unique, 3 available.",
-      "Total unique postings: 191; API calls used: 12.",
-      "Extract: 191 new posting(s); 2 LLM batch(es) of up to 23 this step, 2 used this run.",
-      "Batch cap (2) reached: 145 posting(s) labelled by title rule only; no skills or pay period extracted for those.",
-      "Relevance so far: exact 43, adjacent 3, irrelevant 0, unclassified 145.",
-      "LLM calls by model so far: {'groq:openai/gpt-oss-120b': 5}",
-      "Analyse: basis=exact (43 postings); pay disclosed 5, predicted 0, none 38; skills from 43 LLM-labelled postings.",
-      "Assumption: unstated pay periods inferred from magnitude (annual floor 100000 INR).",
-      "Top unclassified titles: [('Business Analyst', 3), ('Data Engineer', 3), ('Analyst, Data Management', 2), ('Senior Analyst, Data Automation', 2), ('Business Analyst, Global Solutions & Risk Compliance (GSRC)', 2)]"
+      "Total unique postings: 191; API calls used: 9.",
+      "Extract: 191 new posting(s); 9 LLM batch(es) of up to 23 this step, 9 used this run.",
+      "Relevance so far: exact 47, adjacent 101, irrelevant 43, unclassified 0.",
+      "LLM calls by model so far: {'groq:openai/gpt-oss-120b': 6, 'nebius:zai-org/GLM-5.3-Flash': 1, 'nebius:openai/gpt-oss-120b': 5}",
+      "Analyse: basis=exact (47 postings); pay disclosed 4, predicted 0, none 43; skills from 47 LLM-labelled postings.",
+      "Assumption: unstated pay periods inferred from magnitude (annual floor 100000 INR)."
     ]
   }
 }

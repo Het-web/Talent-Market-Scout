@@ -83,6 +83,8 @@ BRIEF_SYSTEM = """You write a short talent-market brief for a recruiting client.
 You receive FACTS computed in code from real job postings.
 - Use ONLY the facts. Copy every number exactly as written (same digits, same currency
   code). Never calculate, round, convert, estimate or add a number.
+- Posting counts measure employer DEMAND, not candidate supply. Never claim anything
+  about how many candidates exist or how deep the talent pool is.
 - summary: 2-3 sentences on the market for this role and location; mention the hiring
   outlook rating.
 - insights: one item per fact, with the same id, one clear sentence a client can act on.
