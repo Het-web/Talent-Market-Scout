@@ -82,6 +82,18 @@ PYTHONPATH=. python -m pytest -q
 
 ---
 
+## Web UI
+
+```bash
+streamlit run app.py   # opens http://localhost:8501
+```
+
+Enter a role and location. If the request is ambiguous, the app shows the clarifying questions and resumes the same LangGraph thread when you answer. The graph is cached per server process so its `MemorySaver` survives Streamlit reruns.
+
+**Known limitation (UI):** a server restart loses paused runs (in-memory checkpointer).
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -196,7 +208,7 @@ graph TD;
 - Postings measure employer demand, not candidate supply; the outlook is a demand-side rule.
 - Pay uses employer-disclosed salaries only; in the US most salaries are Adzuna estimates and are excluded. Unstated pay periods are inferred from magnitude.
 - Currency conversion is implemented but no exchange rates are shipped, so pay stays in the local currency unless you add dated rates to `FX_PER_USD`.
-- MemorySaver keeps checkpoints in memory: a paused run can only resume in the same process.
+- MemorySaver keeps checkpoints in memory: a paused run can only resume in the same process. A server restart loses paused runs.
 - Groq's free tier (8,000 tokens/min) rate-limits extraction; the fallback chain moves calls to Nebius. Results vary slightly between runs (live data, LLM planning).
 - The number guard checks digits only; numbers written as words or misleading wording are not caught.
 - Cost: about `<FILL_IN>` USD of Nebius credit per full run (user will fill this in).

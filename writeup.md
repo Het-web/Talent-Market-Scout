@@ -19,7 +19,7 @@
 
 ## Human-in-the-Loop
 
-`check_clarity` produces a structured `ClarityCheck` with 1–3 specific questions. `clarify` only calls `interrupt()` — no side effects above it. `MemorySaver` checkpoints by `thread_id`; resume with `Command(resume=...)` re-runs `clarify` from the top. Vague answers ("any", "not sure") are asked once more (max 2 rounds), then an assumption is recorded and the run proceeds.
+`check_clarity` produces a structured `ClarityCheck` with 1–3 specific questions. `clarify` only calls `interrupt()` — no side effects above it. `MemorySaver` checkpoints by `thread_id`; resume with `Command(resume=...)` re-runs `clarify` from the top. Vague answers ("any", "not sure") are asked once more (max 2 rounds), then an assumption is recorded and the run proceeds. The web UI resumes the same `thread_id` with `Command(resume=...)`, exactly like the CLI.
 
 ---
 
@@ -42,7 +42,6 @@
 ## What's Next
 
 - Second pause to approve the search plan before fetching.
-- Streamlit UI for non-technical users.
 - `Send` API for parallel extraction batches.
 - Persistent checkpointer + LangGraph Store for currency preference.
 - Dated FX rates for real currency conversion.
