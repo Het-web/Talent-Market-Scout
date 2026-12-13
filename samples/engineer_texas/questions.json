@@ -1,0 +1,9 @@
+{
+  "questions": [
+    "Which type of engineer are you looking for? (e.g., Software Engineer, Civil Engineer, Mechanical Engineer, Electrical Engineer)",
+    "Do you have a specific city in Texas in mind, or should we search the whole state?"
+  ],
+  "answers": [
+    "software, whole state"
+  ]
+}
