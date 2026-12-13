@@ -33,7 +33,7 @@ def _cell(s):
 
 def render_markdown(b: dict) -> str:
     L = [f"# Talent market brief: {b['role']}, {b['location']}", "",
-         f"_Generated {b['generated_at']}. Job data: Adzuna (https://www.adzuna.com)._", ""]
+         f"_Generated {b['generated_at']}. Salary and vacancy data: {b['run_notes']['data_source']}._", ""]
     if b["caveats"]:
         L += ["> **Caveats:** " + " ".join(b["caveats"]), ""]
     L += ["## Summary", "", b["summary"], "", "## Insights", "",

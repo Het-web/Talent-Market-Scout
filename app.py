@@ -63,7 +63,7 @@ def run(payload):
 # ---------- Sidebar ----------
 with st.sidebar:
     st.header("Talent Market Scout")
-    st.caption("Job data: [Adzuna](https://www.adzuna.com) API")
+    st.caption("Data: [The Adzuna API](https://www.adzuna.co.uk)")
     missing = config.missing_keys()
     if missing:
         st.error(f"Missing keys in .env: {', '.join(missing)}")

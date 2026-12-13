@@ -2,7 +2,7 @@
 
 A human-in-the-loop LangGraph agent that turns a hiring request into an evidence-backed talent market brief covering demand, pay, skills, and hiring outlook.
 
-**Job data: Adzuna API (https://www.adzuna.com). No scraping.**
+**Salary and vacancy data: The Adzuna API (https://www.adzuna.co.uk). No scraping.**
 
 ---
 
@@ -212,6 +212,9 @@ graph TD;
 - Groq's free tier (8,000 tokens/min) rate-limits extraction; the fallback chain moves calls to Nebius. Results vary slightly between runs (live data, LLM planning).
 - The number guard checks digits only; numbers written as words or misleading wording are not caught.
 - Cost: about `<FILL_IN>` USD of Nebius credit per full run (user will fill this in).
+- Adzuna's free API permits personal and academic research; commercial use requires a licence from Adzuna. This project is a technical assessment.
+- Adzuna returns only a snippet of each job description (per its API docs), so skill counts are partial.
+- API limits are set per Adzuna account; `MAX_API_CALLS` is this project's own safety cap.
 
 ---
 

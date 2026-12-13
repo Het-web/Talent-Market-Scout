@@ -26,6 +26,10 @@ COUNTRY_Q = ("Adzuna only covers these countries: "
              + ", ".join(sorted(c.upper() for c in SUPPORTED_COUNTRIES))
              + ". Which country (and city or region) should I search?")
 
+ADZUNA_DOMAINS = {"in": "https://www.adzuna.in", "us": "https://www.adzuna.com",
+                  "gb": "https://www.adzuna.co.uk", "au": "https://www.adzuna.com.au",
+                  "ca": "https://www.adzuna.ca", "de": "https://www.adzuna.de"}
+
 MAX_TITLES = 4
 DEFAULT_DAYS = 30
 TOOL_ARGS = ("what", "where", "country", "max_days_old", "pages")
@@ -476,7 +480,8 @@ def write_brief(state):
             salary_note=salary_note, top_skills=[s["skill"] for s in a["skills"]["top"][:5]]),
         hiring_outlook=HiringOutlook(rating=rating, reason=reason),
         run_notes=RunNotes(
-            data_source="Adzuna API (https://www.adzuna.com)",
+            data_source=("The Adzuna API ("
+                         + ADZUNA_DOMAINS.get(plan["country"], "https://www.adzuna.co.uk") + ")"),
             questions_asked=state.get("questions", []), answers_given=state.get("answers", []),
             postings_fetched=len(state.get("postings", [])),
             postings_analysed=a["demand"]["analysed"], analysis_basis=a["basis"],
