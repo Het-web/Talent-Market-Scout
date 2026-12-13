@@ -52,7 +52,8 @@ You may return several tool calls in one reply; include the exact role first."""
 MAX_EXTRA_TITLES = 3
 BROADENED_DAYS = 60
 SENIORITY_WORDS = {"senior", "sr", "sr.", "junior", "jr", "jr.", "lead", "principal",
-                   "staff", "entry", "level", "entry-level", "intern", "i", "ii", "iii"}
+                   "staff", "entry", "level", "entry-level", "intern", "i", "ii", "iii",
+                   "fresher", "graduate", "trainee", "associate", "mid", "mid-level"}
 
 BROADEN_SYSTEM = """A job search returned too few postings. Suggest how to broaden it.
 - titles: 1-3 broader or adjacent job titles that share most skills and pay with the
@@ -215,6 +216,11 @@ def _clean_titles(primary, titles, limit=MAX_TITLES):
     return out[:limit]
 
 
+def _has_seniority(title):
+    words = re.sub(r"[()\-,/]", " ", title).casefold().split()
+    return any(w in SENIORITY_WORDS for w in words)
+
+
 def plan_search(state):
     req = state["request"]
     notes = []
@@ -224,6 +230,11 @@ def plan_search(state):
         notes.append("LLM plan failed; searching the requested role only.")
     else:
         titles = _clean_titles(req["role"], proposal.titles)
+        if not req.get("seniority"):
+            dropped = [t for t in titles[1:] if _has_seniority(t)]
+            titles = [titles[0]] + [t for t in titles[1:] if not _has_seniority(t)]
+            if dropped:
+                notes.append(f"Dropped seniority variants {dropped} (no seniority requested).")
         location = proposal.location.strip() or req["location"]
         days = min(max(int(proposal.date_range), 7), 60)   # Python enforces the range
         notes.append(f"Plan rationale: {proposal.rationale}")

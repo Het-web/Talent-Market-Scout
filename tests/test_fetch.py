@@ -20,7 +20,8 @@ def test_plan_guards(monkeypatch):
         titles=["Sr DA", "data analyst", "A", "B", "C"], location="",
         date_range=365, rationale="x"))
     plan = nodes.plan_search(state())["plan"]
-    assert plan["titles"] == ["Data Analyst", "Sr DA", "A", "B"]
+    # Sr DA dropped because no seniority requested; primary + 3 kept
+    assert plan["titles"] == ["Data Analyst", "A", "B"]
     assert plan["location"] == "Bangalore" and plan["date_range"] == 60
     assert plan["country"] == "in" and plan["target_count"] == config.TARGET_POSTINGS
 
@@ -91,3 +92,13 @@ def test_target_reached_skips_top_up(monkeypatch):
     out = nodes.fetch_postings(s)
     assert len(calls) == 1
     assert any("Target reached" in n for n in out["run_notes"])
+
+
+def test_seniority_variants_dropped_without_seniority(monkeypatch):
+    monkeypatch.setattr(nodes, "propose_plan", lambda r: SearchPlan(
+        titles=["AI Engineer", "Fresher AI Engineer", "Senior AI Engineer"],
+        location="India", rationale="x"))
+    out = nodes.plan_search(state())
+    # _clean_titles keeps up to MAX_TITLES (4) total; then seniority filter drops 2
+    assert out["plan"]["titles"] == ["Data Analyst", "AI Engineer"]
+    assert any("Dropped seniority" in n for n in out["run_notes"])
