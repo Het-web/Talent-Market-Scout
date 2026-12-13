@@ -1,17 +1,40 @@
 """Web UI for the Talent Market Scout Agent. Run: streamlit run app.py
 Display only: every number shown is read from the brief/analysis the graph computed."""
 import html
+import hmac
 import json
+import os
 import uuid
 
 import streamlit as st
 from langgraph.types import Command
+
+# On Streamlit Cloud, keys live in st.secrets, not .env. Copy them into environment
+# variables BEFORE src.config is imported. Locally there are no secrets, so .env is used.
+try:
+    for _k, _v in st.secrets.items():
+        if isinstance(_v, (str, int, float, bool)):
+            os.environ.setdefault(_k, str(_v))
+except Exception:
+    pass
 
 from src import config
 from src.graph import build_graph
 from src.report import render_markdown
 
 st.set_page_config(page_title="Talent Market Scout", page_icon="🧭", layout="wide")
+
+# Password gate (only if APP_PASSWORD is set). Locally there is no password, so gate is skipped.
+_pw = os.getenv("APP_PASSWORD")
+if _pw and not st.session_state.get("authed"):
+    st.markdown("### 🔒 Talent Market Scout")
+    entered = st.text_input("Access password", type="password")
+    if entered and hmac.compare_digest(entered, _pw):
+        st.session_state.authed = True
+        st.rerun()
+    elif entered:
+        st.error("Wrong password.")
+    st.stop()
 
 PIPELINE = [("check_clarity", "Understand"), ("clarify", "Clarify"), ("plan_search", "Plan"),
             ("fetch_postings", "Fetch"), ("extract_postings", "Label"),

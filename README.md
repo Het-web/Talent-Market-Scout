@@ -92,6 +92,8 @@ Enter a role and location. If the request is ambiguous, the app shows the clarif
 
 **Known limitation (UI):** a server restart loses paused runs (in-memory checkpointer).
 
+**Live demo:** `<URL>` (password shared with reviewers). Hosted on Streamlit Community Cloud with `APP_ENV=deployed` (200 Adzuna calls per run cap). The app sleeps when idle and its in-memory checkpointer resets on restart.
+
 ---
 
 ## Architecture
