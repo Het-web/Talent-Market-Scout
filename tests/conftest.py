@@ -32,4 +32,5 @@ def offline_fetch(monkeypatch):
     monkeypatch.setattr(nodes, "extract_batch", lambda role, batch: {
         i: PostingFacts(ref=i, relevance="exact") for i in range(len(batch))})
     monkeypatch.setattr(nodes, "write_prose", lambda context: None)
+    monkeypatch.setattr(nodes, "parse_message", lambda *a, **k: None)
     monkeypatch.setattr(tools, "search_jobs", make_fake_search(12))

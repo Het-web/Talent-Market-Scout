@@ -19,7 +19,13 @@
 
 ## Human-in-the-Loop
 
-`check_clarity` produces a structured `ClarityCheck` with 1–3 specific questions. `clarify` only calls `interrupt()` — no side effects above it. `MemorySaver` checkpoints by `thread_id`; resume with `Command(resume=...)` re-runs `clarify` from the top. Vague answers ("any", "not sure") are asked once more (max 2 rounds), then an assumption is recorded and the run proceeds. The web UI resumes the same `thread_id` with `Command(resume=...)`, exactly like the CLI.
+Two pause points:
+
+1. **Clarity pause** (`check_clarity` → `clarify`): LLM produces a structured `ClarityCheck` with 1–3 specific questions. `clarify` calls `interrupt()`; `MemorySaver` checkpoints by `thread_id`; resume with `Command(resume=...)` re-runs `clarify` from the top. Vague answers ("any", "not sure") are asked once more (max 2 rounds), then an assumption is recorded and the run proceeds.
+
+2. **Plan-approval pause** (`plan_search` → `confirm_plan`): Enabled by `--confirm` flag (CLI) or default in chat mode. The agent shows the full search plan (titles, location, date range, seniority, work mode, currency). User replies "yes" to proceed or describes changes (e.g. "senior only, last 14 days"). The graph routes back to `plan_search` on edits, forward to `fetch_postings` on approval.
+
+The web UI resumes the same `thread_id` with `Command(resume=...)`, exactly like the CLI.
 
 ---
 
@@ -41,7 +47,6 @@
 
 ## What's Next
 
-- Second pause to approve the search plan before fetching.
 - `Send` API for parallel extraction batches.
 - Persistent checkpointer + LangGraph Store for currency preference.
 - Dated FX rates for real currency conversion.

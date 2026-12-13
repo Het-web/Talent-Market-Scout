@@ -27,10 +27,22 @@ def route_after_fetch(state) -> str:
     return "analyse" if (enough or out_of_retries or out_of_budget) else "broaden"
 
 
+def route_after_plan(state) -> str:
+    """Optional second pause: confirm the plan before spending any API calls."""
+    if state.get("require_plan_approval") and not state.get("plan_approved"):
+        return "confirm_plan"
+    return "fetch_postings"
+
+
+def route_after_confirm(state) -> str:
+    """Approved -> fetch; change requested -> re-plan (and confirm again)."""
+    return "fetch_postings" if state.get("plan_approved") else "plan_search"
+
+
 def build_graph(checkpointer=None):
     g = StateGraph(AgentState)
     for name in ["intake", "check_clarity", "clarify", "plan_search",
-                 "fetch_postings", "extract_postings", "broaden", "analyse", "write_brief"]:
+                 "confirm_plan", "fetch_postings", "extract_postings", "broaden", "analyse", "write_brief"]:
         g.add_node(name, getattr(nodes, name))
 
     g.add_edge(START, "intake")
@@ -38,7 +50,10 @@ def build_graph(checkpointer=None):
     g.add_conditional_edges("check_clarity", route_after_clarity,
                             {"clarify": "clarify", "plan_search": "plan_search"})
     g.add_edge("clarify", "check_clarity")  # re-check: allows asking once more
-    g.add_edge("plan_search", "fetch_postings")
+    g.add_conditional_edges("plan_search", route_after_plan,
+                            {"confirm_plan": "confirm_plan", "fetch_postings": "fetch_postings"})
+    g.add_conditional_edges("confirm_plan", route_after_confirm,
+                            {"fetch_postings": "fetch_postings", "plan_search": "plan_search"})
     g.add_edge("fetch_postings", "extract_postings")
     # Decision 2 runs AFTER labelling, so it counts relevant postings only.
     g.add_conditional_edges("extract_postings", route_after_fetch,

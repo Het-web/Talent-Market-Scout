@@ -55,6 +55,10 @@ python -m src.main "Data Analyst" "Bangalore"
 # Ambiguous request — pauses for clarification
 python -m src.main "Engineer" "Texas"
 # Type answer when prompted, e.g.: software, whole state
+
+# Any request — pause to approve the search plan (adds second pause)
+python -m src.main "Data Analyst" "Bangalore" --confirm
+# Type "yes" to run the shown plan, or describe a change like "senior only, last 14 days"
 ```
 
 ### Options
@@ -65,6 +69,7 @@ python -m src.main "Engineer" "Texas"
 | `--remote` | "remote" or "on-site" |
 | `--currency` | e.g. "USD", "INR" |
 | `--out DIR` | Output directory (default: `samples/<slug>/`) |
+| `--confirm` | Pause to approve the search plan before fetching |
 
 ### Outputs
 
@@ -88,7 +93,12 @@ PYTHONPATH=. python -m pytest -q
 streamlit run app.py   # opens http://localhost:8501
 ```
 
-Enter a role and location. If the request is ambiguous, the app shows the clarifying questions and resumes the same LangGraph thread when you answer. The graph is cached per server process so its `MemorySaver` survives Streamlit reruns.
+Two modes (switchable via radio button):
+
+- **Form mode** — enter role, location, optional details; runs the graph once.
+- **Chat mode** — type naturally (e.g. "I'm hiring data analysts in Delhi"). The agent asks clarifying questions, shows the search plan for your confirmation, then builds the brief.
+
+Both modes display a pipeline stepper (green = done, amber = waiting, strikethrough = skipped), KPI cards, salary band track bar, skill/employer bar charts, and a run-notes expander. If the request is ambiguous, the app shows the clarifying questions and resumes the same LangGraph thread when you answer. The graph is cached per server process so its `MemorySaver` survives Streamlit reruns.
 
 **Known limitation (UI):** a server restart loses paused runs (in-memory checkpointer).
 
@@ -110,6 +120,7 @@ graph TD;
 	check_clarity(check_clarity)
 	clarify(clarify)
 	plan_search(plan_search)
+	confirm_plan(confirm_plan)
 	fetch_postings(fetch_postings)
 	extract_postings(extract_postings)
 	broaden(broaden)
@@ -122,11 +133,14 @@ graph TD;
 	check_clarity -.-> clarify;
 	check_clarity -.-> plan_search;
 	clarify --> check_clarity;
+	confirm_plan -.-> fetch_postings;
+	confirm_plan -.-> plan_search;
 	extract_postings -.-> analyse;
 	extract_postings -.-> broaden;
 	fetch_postings --> extract_postings;
 	intake --> check_clarity;
-	plan_search --> fetch_postings;
+	plan_search -.-> confirm_plan;
+	plan_search -.-> fetch_postings;
 	write_brief --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
@@ -141,6 +155,7 @@ graph TD;
 | `check_clarity` | LLM checks if role+location are specific enough |
 | `clarify` | `interrupt()` for human answers; resumes via `Command(resume=...)` |
 | `plan_search` | LLM proposes titles/location/dates; Python enforces coverage |
+| `confirm_plan` | Optional second pause: `interrupt()` to approve the plan |
 | `fetch_postings` | Model-driven tool calls + Python budget/coverage guards |
 | `extract_postings` | Batched LLM labels (relevance, skills, pay period) |
 | `broaden` | Fixed 2-step ladder: widen titles → widen location |
@@ -150,12 +165,15 @@ graph TD;
 ### Routing Decisions
 
 1. **Clarity check** (`check_clarity`): `is_clear=True` → `plan_search`; `is_clear=False` → `clarify` (loops back to `check_clarity`, max 2 rounds, then records assumption)
-2. **Enough relevant postings?** (`extract_postings`): `relevant_count ≥ TARGET_POSTINGS` → `analyse`; else → `broaden` (runs before the "enough?" decision so broadening targets *relevant* postings, not raw fetch count)
+2. **Plan approval** (`plan_search`): if `--confirm` flag used and not yet approved → `confirm_plan`; else → `fetch_postings`
+3. **Confirm response** (`confirm_plan`): `plan_approved=True` → `fetch_postings`; `plan_approved=False` → `plan_search` (edit the plan)
+4. **Enough relevant postings?** (`extract_postings`): `relevant_count ≥ TARGET_POSTINGS` → `analyse`; else → `broaden` (runs before the "enough?" decision so broadening targets *relevant* postings, not raw fetch count)
 
 ### Deliberate Differences from Reference Flow
 
 - `clarify` loops back to `check_clarity` (not to `plan_search`): vague answers are asked once more (max 2 rounds), then an assumption is recorded and the run proceeds.
 - `extract_postings` sits **before** the "enough?" decision: the spec broadens on too few *relevant* postings, so labelling must happen first.
+- Optional second pause at `confirm_plan` (enabled by `--confirm` flag or chat mode): user approves or edits the search plan before any API calls are made.
 
 ---
 

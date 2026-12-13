@@ -10,6 +10,7 @@ class Request(TypedDict):
     remote: Optional[str]      # "remote" / "onsite" / "hybrid"; None = any
     currency: Optional[str]    # e.g. "INR"; None = use the country's default
     country: Optional[str]     # Adzuna country code, e.g. "in"; set by check_clarity
+    days: Optional[int]        # time window the user asked for; None = planner default
 
 
 class Plan(TypedDict):
@@ -44,6 +45,9 @@ class AgentState(TypedDict, total=False):
     retries: int               # broaden attempts used; max 2 (decision 2)
     analysis: Analysis
     brief: dict
+    require_plan_approval: bool  # True in chat mode / --confirm: pause to approve the plan
+    plan_approved: bool          # set by confirm_plan
+    plan_edits: int              # plan changes requested at the confirmation (max 2)
     # Reducer: nodes return {"run_notes": ["..."]} and LangGraph APPENDS,
     # so no node can accidentally erase another node's notes.
     run_notes: Annotated[list[str], operator.add]

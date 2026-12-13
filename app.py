@@ -37,13 +37,14 @@ if _pw and not st.session_state.get("authed"):
     st.stop()
 
 PIPELINE = [("check_clarity", "Understand"), ("clarify", "Clarify"), ("plan_search", "Plan"),
-            ("fetch_postings", "Fetch"), ("extract_postings", "Label"),
+            ("confirm_plan", "Confirm"), ("fetch_postings", "Fetch"), ("extract_postings", "Label"),
             ("analyse", "Analyse"), ("write_brief", "Brief")]
 NODE_LABELS = {
     "intake": "Reading the request",
     "check_clarity": "Checking whether the request is clear",
     "clarify": "Recording your answer",
     "plan_search": "Planning the search",
+    "confirm_plan": "Recording your confirmation",
     "fetch_postings": "Fetching postings from the Adzuna API",
     "extract_postings": "Labelling postings (relevance, skills, pay period)",
     "broaden": "Too few relevant postings: broadening the search",
@@ -113,39 +114,42 @@ ss = st.session_state
 for k, v in {"thread_id": None, "brief": None, "analysis": None,
              "done": [], "paused": False}.items():
     ss.setdefault(k, v)
+for k, v in {"chat": [], "chat_tid": None, "chat_done": [], "chat_wait": None,
+             "chat_brief": None, "chat_analysis": None}.items():
+    ss.setdefault(k, v)
 
 
 def cfg():
     return {"configurable": {"thread_id": ss.thread_id}}
 
 
-def run(payload):
-    """Stream the graph until it pauses at interrupt() or finishes."""
+def run(payload, tid, done):
+    """Stream the graph until it pauses at interrupt() or finishes. Returns the snapshot."""
+    cfg_ = {"configurable": {"thread_id": tid}}
     with st.status("Agent working...", expanded=True) as status:
-        for update in graph.stream(payload, cfg(), stream_mode="updates"):
+        for update in graph.stream(payload, cfg_, stream_mode="updates"):
             for node in update:
                 if node == "__interrupt__":
                     continue
-                ss.done.append(node)
+                done.append(node)
                 status.write("✓ " + NODE_LABELS.get(node, node))
-        snap = graph.get_state(cfg())
-        ss.paused = bool(snap.next)
-        if ss.paused:
-            status.update(label="Waiting for your answer", state="complete")
-        else:
-            ss.brief = snap.values.get("brief")
-            ss.analysis = snap.values.get("analysis")
-            status.update(label="Brief ready", state="complete")
+        snap = graph.get_state(cfg_)
+        status.update(label="Waiting for you" if snap.next else "Brief ready", state="complete")
+    return snap
 
 
-def stepper():
-    done, finished, items = set(ss.done), bool(ss.brief), []
+def stepper(done, wait, finished):
+    """done: set of nodes that ran; wait: None, "questions" or "confirm";
+       finished: True if brief is ready."""
+    items = []
     for node, label in PIPELINE:
         cls = "done" if node in done else ""
-        if node == "clarify" and ss.paused:
+        if node == "clarify" and wait == "questions":
             cls, label = "wait", "Waiting for you"
-        elif node == "clarify" and finished and node not in done:
-            cls, label = "skip", "Clarify (not needed)"
+        elif node == "confirm_plan" and wait == "confirm":
+            cls, label = "wait", "Your confirmation"
+        elif node in ("clarify", "confirm_plan") and finished and node not in done:
+            cls, label = "skip", f"{label} (not needed)"
         items.append(f'<div class="step {cls}">{esc(label)}</div>')
     st.markdown('<div class="stepper">' + "".join(items) + "</div>", unsafe_allow_html=True)
 
@@ -175,69 +179,8 @@ def salary_bar(band, annual):
             f'{cur} {band["p25"]:,} to {band["p75"]:,} · {band["postings"]} disclosed salaries</div>')
 
 
-# ---------- Sidebar ----------
-with st.sidebar:
-    st.markdown("### 🧭 Talent Market Scout")
-    st.caption("Data: [The Adzuna API](https://www.adzuna.co.uk)")
-    missing = config.missing_keys()
-    if missing:
-        st.error(f"Missing keys in .env: {', '.join(missing)}")
-    st.markdown(f"**API-call cap:** {config.MAX_API_CALLS} ({config.APP_ENV})")
-    cap = config.MAX_EXTRACT_BATCHES
-    st.markdown(f"**LLM extraction:** {'full' if not cap else f'capped at {cap} batches'}")
-    st.markdown("**Models:** " + " → ".join(f"`{m}`" for m in config.LLM_CHAIN))
-    st.divider()
-    st.markdown("**How it works**\n\n1. Asks if the request is unclear\n2. Searches real "
-                "postings\n3. LLM labels them\n4. Python computes every number\n5. LLM writes "
-                "the sentences, checked against the numbers")
-
-# ---------- Header + request ----------
-st.markdown('<div class="hero"><h1>Talent market brief</h1><p>Turn a hiring request into an '
-            'evidence-backed view of demand, pay and skills, built from real job postings.</p>'
-            '</div>', unsafe_allow_html=True)
-
-with st.form("request"):
-    c1, c2 = st.columns(2)
-    role = c1.text_input("Role", placeholder="e.g. Data Analyst")
-    location = c2.text_input("Location", placeholder="e.g. Bangalore")
-    with st.expander("Optional details"):
-        c3, c4, c5 = st.columns(3)
-        seniority = c3.text_input("Seniority", placeholder="e.g. senior")
-        remote = c4.selectbox("Work mode", ["", "remote", "onsite", "hybrid"])
-        currency = c5.text_input("Currency", placeholder="e.g. INR")
-    start = st.form_submit_button("🔍 Run agent", type="primary", disabled=bool(missing))
-
-if start:
-    if not role.strip() or not location.strip():
-        st.warning("Please enter a role and a location.")
-    else:
-        ss.thread_id, ss.brief, ss.analysis, ss.done, ss.paused = str(uuid.uuid4()), None, None, [], False
-        run({"request": {"role": role.strip(), "location": location.strip(),
-                         "seniority": seniority.strip() or None, "remote": remote or None,
-                         "currency": currency.strip().upper() or None}})
-        st.rerun()
-
-if ss.thread_id:
-    stepper()
-
-# ---------- Clarifying pause ----------
-if ss.thread_id and ss.paused:
-    snap = graph.get_state(cfg())
-    questions = snap.tasks[0].interrupts[0].value["questions"]
-    rnd = snap.values.get("clarify_rounds", 0) + 1
-    qs = "".join(f"<li>{esc(q)}</li>" for q in questions)
-    card(f"<b>✋ The agent needs a bit more detail</b> <span class='muted'>(round {rnd} of 2)"
-         f"</span><ol style='margin:.5rem 0 0'>{qs}</ol>", "ask")
-    with st.form("answer"):
-        answer = st.text_input("Your answer", placeholder="e.g. software, whole state")
-        send = st.form_submit_button("Continue ➜", type="primary")
-    if send:
-        run(Command(resume=answer))   # same thread_id -> resumes the paused run
-        st.rerun()
-
-# ---------- Brief ----------
-if ss.brief:
-    b, a = ss.brief, ss.analysis or {}
+def show_brief(b, a):
+    """Display the brief and analysis. b = brief dict, a = analysis dict."""
     d, pay = a.get("demand", {}), a.get("pay", {})
     o = b["hiring_outlook"]
     fg, bg, icon = OUTLOOK[o["rating"]]
@@ -319,3 +262,169 @@ if ss.brief:
                        use_container_width=True)
     d2.download_button("⬇ Download brief.json", json.dumps(b, ensure_ascii=False, indent=2),
                        "brief.json", "application/json", use_container_width=True)
+
+
+# ---------- Sidebar ----------
+with st.sidebar:
+    st.markdown("### 🧭 Talent Market Scout")
+    st.caption("Data: [The Adzuna API](https://www.adzuna.co.uk)")
+    missing = config.missing_keys()
+    if missing:
+        st.error(f"Missing keys in .env: {', '.join(missing)}")
+    st.markdown(f"**API-call cap:** {config.MAX_API_CALLS} ({config.APP_ENV})")
+    cap = config.MAX_EXTRACT_BATCHES
+    st.markdown(f"**LLM extraction:** {'full' if not cap else f'capped at {cap} batches'}")
+    st.markdown("**Models:** " + " → ".join(f"`{m}`" for m in config.LLM_CHAIN))
+    st.divider()
+    st.markdown("**How it works**\n\n1. Asks if the request is unclear\n2. Searches real "
+                "postings\n3. LLM labels them\n4. Python computes every number\n5. LLM writes "
+                "the sentences, checked against the numbers")
+
+# ---------- Header + mode switch ----------
+st.markdown('<div class="hero"><h1>Talent market brief</h1><p>Turn a hiring request into an '
+            'evidence-backed view of demand, pay and skills, built from real job postings.</p>'
+            '</div>', unsafe_allow_html=True)
+
+mode = st.radio("How do you want to start?", ["💬 Chat with the agent", "📝 Fill in a form"],
+                horizontal=True)
+
+# ---------- Form mode ----------
+if not mode.startswith("💬"):
+    with st.form("request"):
+        c1, c2 = st.columns(2)
+        role = c1.text_input("Role", placeholder="e.g. Data Analyst")
+        location = c2.text_input("Location", placeholder="e.g. Bangalore")
+        with st.expander("Optional details"):
+            c3, c4, c5 = st.columns(3)
+            seniority = c3.text_input("Seniority", placeholder="e.g. senior")
+            remote = c4.selectbox("Work mode", ["", "remote", "onsite", "hybrid"])
+            currency = c5.text_input("Currency", placeholder="e.g. INR")
+        start = st.form_submit_button("🔍 Run agent", type="primary", disabled=bool(missing))
+
+    if start:
+        if not role.strip() or not location.strip():
+            st.warning("Please enter a role and a location.")
+        else:
+            ss.thread_id, ss.brief, ss.analysis, ss.done, ss.paused = str(uuid.uuid4()), None, None, [], False
+            snap = run({"request": {"role": role.strip(), "location": location.strip(),
+                                     "seniority": seniority.strip() or None, "remote": remote or None,
+                                     "currency": currency.strip().upper() or None}},
+                       ss.thread_id, ss.done)
+            ss.paused = bool(snap.next)
+            if not ss.paused:
+                ss.brief = snap.values.get("brief")
+                ss.analysis = snap.values.get("analysis")
+            st.rerun()
+
+    if ss.thread_id:
+        stepper(set(ss.done), "questions" if ss.paused else None, bool(ss.brief))
+
+    # ---------- Clarifying pause ----------
+    if ss.thread_id and ss.paused:
+        snap = graph.get_state(cfg())
+        val = snap.tasks[0].interrupts[0].value
+        if val.get("kind") == "confirm":
+            p = val["plan"]
+            r = val["request"]
+            plan_msg = ("Here's the search I'll run:\n\n"
+                        f"- **Role:** {r.get('role')}\n"
+                        f"- **Location:** {p['location'] or 'whole country'} ({p['country'].upper()})\n"
+                        f"- **Title variants:** {', '.join(p['titles'])}\n"
+                        f"- **Postings from:** the last {p['date_range']} days\n"
+                        f"- **Seniority:** {r.get('seniority') or 'any'} · **Work mode:** "
+                        f"{r.get('remote') or 'any'} · **Currency:** {r.get('currency') or 'local'}\n\n"
+                        "Reply **yes** to run it, or tell me what to change "
+                        "(e.g. *senior only*, *last 14 days*).")
+            card(plan_msg, "ask")
+            with st.form("confirm"):
+                answer = st.text_input("Your answer", placeholder="e.g. senior only, last 14 days")
+                send = st.form_submit_button("Continue ➜", type="primary")
+            if send:
+                run(Command(resume=answer), ss.thread_id, ss.done)
+                st.rerun()
+        else:
+            questions = val["questions"]
+            rnd = snap.values.get("clarify_rounds", 0) + 1
+            qs = "".join(f"<li>{esc(q)}</li>" for q in questions)
+            card(f"<b>✋ The agent needs a bit more detail</b> <span class='muted'>(round {rnd} of 2)"
+                 f"</span><ol style='margin:.5rem 0 0'>{qs}</ol>", "ask")
+            with st.form("answer"):
+                answer = st.text_input("Your answer", placeholder="e.g. software, whole state")
+                send = st.form_submit_button("Continue ➜", type="primary")
+            if send:
+                run(Command(resume=answer), ss.thread_id, ss.done)
+                st.rerun()
+
+    # ---------- Brief ----------
+    if ss.brief:
+        show_brief(ss.brief, ss.analysis or {})
+
+# ---------- Chat mode ----------
+else:
+    GREETING = ("Hi! Tell me who you're hiring and where, e.g. *\"I'm hiring data analysts "
+                "in Delhi\"*. I'll ask about anything unclear, show you the search plan to "
+                "confirm, then build the brief.")
+
+    def say(role, text):
+        ss.chat.append({"role": role, "content": text})
+
+    def plan_message(val):
+        p, r = val["plan"], val["request"]
+        return ("Here's the search I'll run:\n\n"
+                f"- **Role:** {r.get('role')}\n"
+                f"- **Location:** {p['location'] or 'whole country'} ({p['country'].upper()})\n"
+                f"- **Title variants:** {', '.join(p['titles'])}\n"
+                f"- **Postings from:** the last {p['date_range']} days\n"
+                f"- **Seniority:** {r.get('seniority') or 'any'} · **Work mode:** "
+                f"{r.get('remote') or 'any'} · **Currency:** {r.get('currency') or 'local'}\n\n"
+                "Reply **yes** to run it, or tell me what to change "
+                "(e.g. *senior only*, *last 14 days*).")
+
+    def chat_step(payload):
+        snap = run(payload, ss.chat_tid, ss.chat_done)
+        if snap.next:
+            val = snap.tasks[0].interrupts[0].value
+            ss.chat_wait = val.get("kind", "questions")
+            if ss.chat_wait == "confirm":
+                say("assistant", plan_message(val))
+            else:
+                qs = val["questions"]
+                say("assistant", qs[0] if len(qs) == 1 else "A few quick questions:\n\n"
+                    + "\n".join(f"{i}. {q}" for i, q in enumerate(qs, 1)))
+        else:
+            ss.chat_wait = None
+            ss.chat_brief = snap.values.get("brief")
+            ss.chat_analysis = snap.values.get("analysis")
+            o = ss.chat_brief["hiring_outlook"]
+            say("assistant", f"Done. Hiring outlook: **{o['rating']}**. {o['reason']} "
+                             "The full brief is below.")
+
+    if st.button("🔄 New chat"):
+        ss.chat, ss.chat_tid, ss.chat_done = [], None, []
+        ss.chat_wait, ss.chat_brief, ss.chat_analysis = None, None, None
+        st.rerun()
+    if ss.chat_tid:
+        stepper(ss.chat_done, ss.chat_wait, bool(ss.chat_brief))
+    with st.chat_message("assistant"):
+        st.markdown(GREETING)
+    for m in ss.chat:
+        with st.chat_message(m["role"]):
+            st.markdown(m["content"])
+    if ss.chat_wait == "confirm" and st.button("✅ Confirm and run", type="primary"):
+        say("user", "yes")
+        chat_step(Command(resume="yes"))
+        st.rerun()
+    prompt = st.chat_input("Type your message", disabled=bool(missing))
+    if prompt:
+        say("user", prompt)
+        if ss.chat_wait:                       # answering a question or the confirmation
+            chat_step(Command(resume=prompt))  # same thread_id -> resumes the paused run
+        else:                                  # a new request
+            ss.chat_tid, ss.chat_done = str(uuid.uuid4()), []
+            ss.chat_brief, ss.chat_analysis = None, None
+            chat_step({"request": {"role": "", "location": "", "seniority": None,
+                                   "remote": None, "currency": None, "message": prompt},
+                       "require_plan_approval": True})
+        st.rerun()
+    if ss.chat_brief:
+        show_brief(ss.chat_brief, ss.chat_analysis or {})

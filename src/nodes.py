@@ -13,8 +13,8 @@ from langgraph.types import interrupt
 from src import config, tools
 from src.llm import USAGE, structured_call, tool_call
 from src.schemas import (BatchFacts, Brief, BriefProse, BroadenSuggestion, ClarityCheck,
-                         HiringOutlook, Insight, Recommendations, RunNotes, SalaryBand,
-                         SearchPlan)
+                         HiringOutlook, Insight, ParsedRequest, Recommendations, RunNotes,
+                         SalaryBand, SearchPlan)
 from src.tools import SUPPORTED_COUNTRIES, adzuna_search
 from src.analysis import (analyse_postings, brief_caveats, build_facts, canonical_skills,
                           dedupe_postings, hiring_outlook, relevant_count, suggested_title)
@@ -25,6 +25,15 @@ FALLBACK_Q = "Could you restate the job role and the city/region and country to 
 COUNTRY_Q = ("Adzuna only covers these countries: "
              + ", ".join(sorted(c.upper() for c in SUPPORTED_COUNTRIES))
              + ". Which country (and city or region) should I search?")
+ROLE_Q = "Which role are you hiring for? (e.g. Data Analyst, Software Engineer)"
+LOC_Q = "Which city or region should I search? (e.g. Delhi, Bangalore, Texas)"
+MAX_PLAN_EDITS = 2
+YES = {"yes", "y", "ok", "okay", "confirm", "confirmed", "go", "go ahead", "run", "run it",
+       "looks good", "sure", "proceed", "yes please"}
+PARSE_SYSTEM = """Extract a hiring request from the user's message.
+Fill ONLY what the user actually said; use "" or null for anything not stated.
+Never guess a role or a location. If a current request is given, apply the user's
+change to it and return the full updated request."""
 
 ADZUNA_DOMAINS = {"in": "https://www.adzuna.in", "us": "https://www.adzuna.com",
                   "gb": "https://www.adzuna.co.uk", "au": "https://www.adzuna.com.au",
@@ -44,6 +53,7 @@ PLAN_SYSTEM = """You plan a job-postings search on the Adzuna API for a hiring r
 - location: the user's location as a short place name (e.g. "Bangalore", "Texas").
   Do not widen it.
 - date_range: 30 unless the user asked otherwise (allowed 7-60).
+- If the request has plan_feedback, apply it to the plan.
 """
 
 FETCH_SYSTEM = """You fetch job postings by calling the adzuna_search tool.
@@ -149,13 +159,51 @@ def merge_request(old, refined):
     return new
 
 
+def parse_message(text, current=None):
+    """One LLM call -> ParsedRequest or None. Tests replace this function."""
+    human = text if current is None else (
+        f"Current request: {json.dumps(current, ensure_ascii=False)}\nUser's change: {text}")
+    return structured_call(ParsedRequest, [SystemMessage(PARSE_SYSTEM), HumanMessage(human)])
+
+
+def _apply_parsed(req, parsed):
+    """Parsed values win, but empty values never erase known ones; unsupported country ignored."""
+    new = dict(req)
+    for k, v in parsed.model_dump().items():
+        if v in (None, ""):
+            continue
+        if k == "country" and v not in SUPPORTED_COUNTRIES:
+            continue
+        new[k] = v
+    return new
+
+
+def _missing_fields(req):
+    return [f for f in ("role", "location") if not str(req.get(f) or "").strip()]
+
+
+def _missing_questions(req):
+    return [{"role": ROLE_Q, "location": LOC_Q}[f] for f in _missing_fields(req)]
+
+
 # ---------- Nodes ----------
 
 def intake(state):
-    req = {"country": None, **state["request"]}
+    req = {"country": None, "days": None, **state["request"]}
+    msg = req.pop("message", None)          # chat mode sends free text here
+    notes = []
+    if msg:
+        parsed = parse_message(msg)
+        if parsed:
+            req = _apply_parsed(req, parsed)
+            notes.append(f"Parsed from chat message: {msg!r}")
+        else:
+            notes.append("LLM could not parse the chat message; asking for the details.")
     return {"request": req, "retries": 0, "api_calls": 0, "llm_batches": 0,
             "clarify_rounds": 0, "questions": [], "answers": [], "pending_questions": [],
-            "postings": [], "search_log": [], "run_notes": [f"Request: {req['role']}, {req['location']}"]}
+            "postings": [], "search_log": [], "plan_approved": False, "plan_edits": 0,
+            "run_notes": [f"Request: {req.get('role') or '?'}, {req.get('location') or '?'}"]
+                         + notes}
 
 
 def check_clarity(state):
@@ -164,6 +212,17 @@ def check_clarity(state):
                             state.get("answers", []))
 
     if result is None:  # LLM failed twice: fall back to safe deterministic behaviour
+        req = dict(state["request"])
+        miss = _missing_fields(req)
+        answers = state.get("answers", [])
+        if len(miss) == 1 and answers and answers[-1].strip():
+            # LLM down: can't parse, so use the user's last answer as the one missing field.
+            req[miss[0]] = answers[-1].strip()
+            return {"request": req, "is_clear": True, "pending_questions": [], "run_notes": [
+                f"Assumption: LLM unavailable; used your answer as the {miss[0]}."]}
+        if miss:
+            return {"is_clear": False, "pending_questions": _missing_questions(req),
+                    "run_notes": ["LLM clarity check failed; asked for the missing details."]}
         if rounds == 0:
             return {"is_clear": False, "pending_questions": [FALLBACK_Q],
                     "run_notes": ["LLM clarity check failed; asked a generic question."]}
@@ -173,6 +232,14 @@ def check_clarity(state):
     req = merge_request(state["request"], result.refined_request)
     notes = [f"Assumption: {a}" for a in result.assumptions]
     is_clear, questions = result.is_clear, result.questions[:3]
+
+    # Python guard: never search without a role and a location, whatever the
+    # model says and however many rounds have passed.
+    if _missing_fields(req):
+        qs = _missing_questions(req)
+        qs += [q for q in result.questions if q not in qs][:max(0, 3 - len(qs))]
+        return {"request": req, "is_clear": False, "pending_questions": qs,
+                "run_notes": notes}
 
     # Python guard: never trust the model on which countries Adzuna supports.
     if is_clear and req.get("country") not in SUPPORTED_COUNTRIES:
@@ -193,7 +260,7 @@ def clarify(state):
     questions = state.get("pending_questions") or [FALLBACK_Q]
     # Nothing above interrupt() has side effects: this node RE-RUNS from the top
     # on resume, and interrupt() then returns the resume value instead of pausing.
-    answer = interrupt({"questions": questions})
+    answer = interrupt({"kind": "questions", "questions": questions})
     answer = "" if answer is None else str(answer).strip()
     return {"questions": state.get("questions", []) + questions,
             "answers": state.get("answers", []) + [answer],
@@ -242,6 +309,8 @@ def plan_search(state):
         location = proposal.location.strip() or req["location"]
         days = min(max(int(proposal.date_range), 7), 60)   # Python enforces the range
         notes.append(f"Plan rationale: {proposal.rationale}")
+    if req.get("days"):
+        days = min(max(int(req["days"]), 7), 60)   # the user's stated window wins
     country = req.get("country")
     if country not in SUPPORTED_COUNTRIES:
         country = "in"
@@ -251,6 +320,25 @@ def plan_search(state):
     notes.append(f"Plan: titles={titles}, location='{location}', country={country}, "
                  f"last {days} days, target {plan['target_count']} postings.")
     return {"plan": plan, "run_notes": notes}
+
+
+def confirm_plan(state):
+    """Second pause: the user approves the plan or asks for a change. Nothing with side
+    effects sits above interrupt(): on resume this node re-runs from the top."""
+    reply = interrupt({"kind": "confirm", "plan": state["plan"], "request": state["request"]})
+    text = "" if reply is None else str(reply).strip()
+    edits = state.get("plan_edits", 0)
+    if not text or text.casefold().strip(" .!") in YES:
+        return {"plan_approved": True, "run_notes": ["Plan confirmed by the user."]}
+    if edits >= MAX_PLAN_EDITS:
+        return {"plan_approved": True, "run_notes": [
+            f"Plan change {text!r} not applied: {MAX_PLAN_EDITS} edits already used; "
+            "ran the current plan."]}
+    parsed = parse_message(text, current=state["request"])
+    req = _apply_parsed(state["request"], parsed) if parsed else dict(state["request"])
+    req["plan_feedback"] = text
+    return {"request": req, "plan_approved": False, "plan_edits": edits + 1,
+            "run_notes": [f"Plan change requested: {text!r}"]}
 
 
 def choose_tool_calls(plan, needed, budget):

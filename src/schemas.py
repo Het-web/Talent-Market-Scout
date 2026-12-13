@@ -131,3 +131,19 @@ class BriefProse(BaseModel):
     """The ONLY part of the brief the LLM writes."""
     summary: str = Field(description="2-3 sentences on the market for this role and location")
     insights: list[InsightText]
+
+
+class ParsedRequest(BaseModel):
+    """A free-text chat message turned into a request. Only what the user said."""
+    role: str = Field("", description="Job title being hired for; '' if not stated")
+    location: str = Field("", description="City/region/country; '' if not stated")
+    country: Optional[str] = Field(None, description="Two-letter lowercase country code if clear")
+    seniority: Optional[str] = Field(None, description="Only if stated")
+    remote: Optional[str] = Field(None, description="'remote', 'onsite' or 'hybrid', only if stated")
+    currency: Optional[str] = Field(None, description="ISO code, only if stated")
+    days: Optional[int] = Field(None, description="Time window in days, only if stated")
+
+    @field_validator("country")
+    @classmethod
+    def _lower(cls, v):
+        return v.strip().lower() if isinstance(v, str) and v.strip() else None
